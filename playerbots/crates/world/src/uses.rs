@@ -62,6 +62,9 @@ pub struct ItemUses {
     /// [`SkillNeed::NpcGroup`] names.
     groups: FxHashMap<u32, Box<[u32]>>,
     recovery: FxHashMap<u32, ItemRecovery>,
+    /// Item use skills whose effects gain a loot pack item (`GainLootPackItemEffect`): using the
+    /// item opens it for a random piece or bundle (the "Unidentified" equipment, a pouch).
+    gain_loot: FxHashSet<u32>,
 }
 
 impl ItemUses {
@@ -171,6 +174,21 @@ impl ItemUses {
                 }
             },
         );
+        let mut gain_loot = FxHashSet::<u32>::default();
+        // (an old database without the table has no opening items)
+        let _ = each_row(
+            conn,
+            "SELECT DISTINCT s.id FROM skills s
+             JOIN skill_effects se ON se.skill_id = s.id
+             JOIN effects e ON e.id = se.effect_id
+             WHERE e.actual_type = 'GainLootPackItemEffect'",
+            |r| {
+                let skill = r.u32(0);
+                if item_skills.contains(&skill) {
+                    gain_loot.insert(skill);
+                }
+            },
+        );
         Ok(ItemUses {
             skill: IdMap::build(rows),
             needs: needs
@@ -182,6 +200,7 @@ impl ItemUses {
                 .map(|(g, v)| (g, v.into_boxed_slice()))
                 .collect(),
             recovery,
+            gain_loot,
         })
     }
 
@@ -205,6 +224,13 @@ impl ItemUses {
     /// The NPC templates of quest monster group `group` (empty when the data has none).
     pub fn group_members(&self, group: u32) -> &[u32] {
         self.groups.get(&group).map_or(&[], |v| &v[..])
+    }
+
+    /// Whether using item `item` opens it for the content of a loot pack (an "Unidentified"
+    /// piece, a pouch); false when it has no use skill or the skill gains nothing.
+    pub fn opens_loot(&self, item: u32) -> bool {
+        let skill = self.skill(item);
+        skill != 0 && self.gain_loot.contains(&skill)
     }
 
     /// Number of items with a use skill.
@@ -231,6 +257,7 @@ impl ItemUses {
                 .values()
                 .map(|v| v.len() * 4 + 16 + 8)
                 .sum::<usize>()
+            + self.gain_loot.capacity() * 4
     }
 }
 
@@ -331,6 +358,29 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_item_whose_use_skill_gains_a_loot_pack_opens() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE items (id INT, use_skill_id INT);
+             CREATE TABLE unit_reqs (id INT, owner_id INT, owner_type TEXT, kind_id INT, value1 INT, value2 INT);
+             CREATE TABLE skills (id INT, target_type_id INT, target_selection_id INT);
+             CREATE TABLE skill_effects (skill_id INT, effect_id INT);
+             CREATE TABLE effects (id INT, actual_type TEXT, actual_id INT);
+             INSERT INTO items VALUES (31970, 25029), (28554, 22773), (4058, NULL);
+             INSERT INTO skills VALUES (25029, 0, 1), (22773, 0, 1);
+             INSERT INTO skill_effects VALUES (25029, 9), (22773, 1), (25029, 2);
+             INSERT INTO effects VALUES (1, 'HealEffect', 0), (2, 'GainLootPackItemEffect', 542),
+               (9, 'BuffEffect', 60);",
+        )
+        .unwrap();
+        let uses = ItemUses::load(&conn).unwrap();
+        assert!(uses.opens_loot(31970), "the unidentified piece opens");
+        assert!(!uses.opens_loot(28554), "a potion gains no loot pack");
+        assert!(!uses.opens_loot(4058), "no use skill, no opening");
+        assert!(!uses.opens_loot(1), "unknown items do not open");
+    }
+
     /// Reads the real compact database; run with `AA_COMPACT=<compact.sqlite3>`.
     #[test]
     #[ignore = "needs the server's compact.sqlite3: set AA_COMPACT"]
@@ -353,5 +403,26 @@ mod tests {
         println!("health potions {health}, mana potions {mana}");
         assert!(health >= 5, "{health} health potions");
         assert!(mana >= 5, "{mana} mana potions");
+    }
+
+    /// The real data has the "Unidentified" pieces (category 153) and they open; run with
+    /// `AA_COMPACT=<compact.sqlite3>`.
+    #[test]
+    #[ignore = "needs the server's compact.sqlite3: set AA_COMPACT"]
+    fn the_real_database_has_opening_pieces() {
+        let path = std::env::var("AA_COMPACT").expect("AA_COMPACT not set");
+        let conn = Connection::open(path).unwrap();
+        let uses = ItemUses::load(&conn).unwrap();
+        let mut open = 0;
+        let mut ids: Vec<u32> = Vec::new();
+        each_row(&conn, "SELECT id FROM items WHERE category_id = 153", |r| {
+            ids.push(r.u32(0));
+        })
+        .unwrap();
+        for id in ids {
+            open += usize::from(uses.opens_loot(id));
+        }
+        println!("{open} opening items");
+        assert!(open >= 500, "{open} opening items");
     }
 }

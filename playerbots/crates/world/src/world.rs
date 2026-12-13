@@ -811,6 +811,12 @@ impl World {
         self.item_uses.skill(item)
     }
 
+    /// Whether using item `item` opens it for the content of a loot pack (an "Unidentified"
+    /// piece, a pouch); false when it has no use skill or the skill gains nothing.
+    pub fn item_opens_loot(&self, item: u32) -> bool {
+        self.item_uses.opens_loot(item)
+    }
+
     /// The pools restored by the item's self-targeted use skill.
     pub fn item_recovery(&self, item: u32) -> crate::uses::ItemRecovery {
         self.item_uses.recovery(item)

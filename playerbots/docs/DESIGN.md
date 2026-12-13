@@ -536,6 +536,20 @@ caster (`cs::start_skill_item`, as the guild supplies do while resting) and the 
 supplies, GM bootstrap); where potions are bought is not part of the duty. `potions = false` turns
 it off.
 
+## Opening unidentified pieces (`bot/gear/open.rs`, `[behavior] open_unidentified`)
+
+The equipment a monster leaves often arrives unidentified (the "Unidentified" templates of the data,
+645 of them in the 1.2.4.13 compact, beside the pouches): using the item casts its use skill, whose
+`GainLootPackItemEffect` turns it into a real piece of a rolled grade (or a pouch into its goods).
+The server implements the effect; the open duty makes the bots use what they hold. A bot out of a
+fight (not `Combat::busy`, alive, in the world, not trading or loading, not carrying a trade pack)
+opens the bag stack in the lowest slot whose use skill gains a loot pack (`World::item_opens_loot`,
+the skills behind `GainLootPackItemEffect`, checked by an ignored test with `AA_COMPACT`), works
+anywhere and is off its cooldown. It is cast on the bot itself with `CSStartSkill` with an item
+caster (`cs::start_skill_item`, as the quest items are used). One piece at a time, held back 3 s
+plus a little jitter, so a night of grinding is not one burst of fifty openings; what the opening
+left in the bag the equip duty puts on at its next look. `open_unidentified = false` turns it off.
+
 ## Needs and mood (`bot/central.rs`, `[behavior] needs_drive`)
 
 The goal scorer leans towards what a bot needs, with plain rules and no model. Everything is read

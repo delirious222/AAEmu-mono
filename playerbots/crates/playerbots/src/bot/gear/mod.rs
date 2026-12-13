@@ -22,6 +22,7 @@
 
 pub mod eval;
 pub mod machine;
+pub mod open;
 pub mod plan;
 #[cfg(test)]
 mod tests;
@@ -135,6 +136,8 @@ pub struct GearMem {
     pub fetched: SmallVec<[u32; 4]>,
     /// Bot clock of the duty's next look.
     pub next_check_ms: u64,
+    /// Bot clock of the next unidentified piece the open duty may open (`open.rs`).
+    pub next_open_ms: u64,
     /// What the goal could do (the duty's last look).
     pub want: Want,
     /// The goal does not run before this (a failed run).
