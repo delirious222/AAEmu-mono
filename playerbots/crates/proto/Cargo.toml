@@ -1,0 +1,30 @@
+[package]
+name = "aa-proto"
+description = "ArcheAge 1.2 (r208022) client-side wire protocol for AAEmu: framing, packet codec, login and game connections"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+bytes.workspace = true
+miniz_oxide.workspace = true
+sha2.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+smallvec.workspace = true
+
+[dev-dependencies]
+# `start_paused` for the deterministic cancel-safety test (tests/game_batch.rs).
+tokio = { workspace = true, features = ["test-util"] }

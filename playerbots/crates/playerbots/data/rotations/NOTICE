@@ -1,0 +1,4 @@
+The *.json rotation files in this directory are copied unchanged from
+NulightJens/ArcheAge-PlayerBots (src/AAEmu.Game/Data/BotRotations), GPL-3.0-or-later.
+They are data for the rotation engine (crates/playerbots/src/bot/rotation/), which compiles them
+once at start and runs them with its own implementation of the row and trigger semantics.
