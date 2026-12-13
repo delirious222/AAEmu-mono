@@ -45,8 +45,8 @@ machine.
 1. **Clone the repository:**
 
    ```sh
-   git clone https://github.com/AAEmu/AAEmu-1.2-Rust.git
-   cd AAEmu-1.2-Rust
+   git clone 
+   cd AAEmu-1.2-mono
    ```
 
 2. **Add the game data:**
