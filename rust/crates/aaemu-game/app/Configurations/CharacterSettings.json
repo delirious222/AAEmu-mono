@@ -37,28 +37,28 @@
 		]
 	},
 	"Credits": {
-		"DailyLogin": 0,
-		"Default": 0,
+		"DailyLogin": 500,
+		"Default": 400,
 		"TickAmount": 0,
 		"TickAmountPremium": 100,
 		"TickMinutes": 5
 	},
 	"Labor": {
-		"DailyLogin": 0,
-		"Default": 50,
-		"TickAmount": 5,
-		"TickAmountPremium": 10,
+		"DailyLogin": 5000,
+		"Default": 500,
+		"TickAmount": 500,
+		"TickAmountPremium": 1000,
 		"TickMinutes": 5
 	},
 	"LaborOffline": {
 		"DailyLogin": 0, // unused
 		"Default": 0, // unused
-		"TickAmount": 0,
-		"TickAmountPremium": 5,
+		"TickAmount": 100,
+		"TickAmountPremium": 500,
 		"TickMinutes": 5
 	},
 	"Loyalty": {
-		"DailyLogin": 5,
+		"DailyLogin": 500,
 		"Default": 0,
 		"HourlyAmount": 1, // EU 1.2: one Loyalty Token per full HourlyMinutes of play
 		"HourlyMinutes": 60, // per account, in-world only
