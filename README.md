@@ -10,6 +10,9 @@ It is a spin-off of [AAEmu](https://github.com/AAEmu/AAEmu), which is written in
 many client versions. Here the login server, game server and tools were ported to Rust for the 1.2
 client only. The C# code is no longer in the tree, but it remains in the git history.
 
+> **Monorepo:** this repository also hosts the **playerbots** project under [`playerbots/`](playerbots/README.md) —
+> autonomous player bots for the server, kept as a separate Cargo workspace.
+
 ## Contents
 
 - [What you need](#what-you-need)
@@ -18,6 +21,7 @@ client only. The C# code is no longer in the tree, but it remains in the git his
 - [Starting the game client](#starting-the-game-client)
 - [Configuration](#configuration)
 - [Development](#development)
+- [PlayerBots](#playerbots)
 - [Repository layout](#repository-layout)
 - [Help and contributing](#help-and-contributing)
 - [License](#license)
@@ -161,11 +165,26 @@ cargo xtask publish --archive    # self-contained server folders in publish/
 - **Differences from the C# server** are recorded in
   [`PORTING.md`](rust/crates/aaemu-game/PORTING.md).
 
+## PlayerBots
+
+The [`playerbots/`](playerbots/) directory is its own Cargo workspace and compiles independently
+of the server workspace:
+
+```sh
+cd playerbots
+cargo build --release -p playerbots
+cargo test --workspace
+```
+
+See [`playerbots/README.md`](playerbots/README.md) for setup, configuration
+(`playerbots.example.toml`) and behaviour docs ([`playerbots/docs/DESIGN.md`](playerbots/docs/DESIGN.md)).
+
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
 | `rust/` | Cargo workspace. Its crates: `aaemu-login`, `aaemu-game`, the shared `aaemu-commons`, `aaemu-physics`, `aaemu-launcher`, `aaemu-testclient`, the tools and `xtask`. |
+| `playerbots/` | Cargo workspace for the playerbots: `proto`, `world`, `bake`, `web`, `llm` and the `playerbots` crate itself. |
 | `SQL/` | Base MySQL schemas and the incremental updates in `SQL/updates/`. |
 | `Docs/` | Documentation. [`Docs/wiki/`](Docs/wiki/Home.md) is the user guide. |
 | `Scripts/` | Start, publish and Docker helper scripts. |
