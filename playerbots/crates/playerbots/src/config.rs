@@ -245,6 +245,10 @@ pub struct BehaviorCfg {
     /// A bot in a fight drinks the health or mana potion it carries when its health is under 40 %
     /// (mana under 20 %), see `bot::consumables`. Off: bots never use a potion on their own.
     pub potions: bool,
+    /// A bot out of a fight opens the unidentified pieces its bag holds (the "Unidentified"
+    /// equipment and pouches a monster leaves), see `bot::gear::open`. Off: bots never open one
+    /// and the piece stays as it is.
+    pub open_unidentified: bool,
     /// Trade with real players too: the bots answer a trade request of a character that is not one
     /// of ours. Off by default: a bot then only trades with other bots, and a real player can
     /// neither farm the bots' (GM-minted) goods and gold nor hold them in a trade window.
@@ -298,6 +302,7 @@ impl Default for BehaviorCfg {
             persona_spread: 0.6,
             needs_drive: 1.0,
             potions: true,
+            open_unidentified: true,
             trade_with_players: false,
             portals: true,
             dungeons: true,

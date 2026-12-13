@@ -30,9 +30,9 @@ use std::cell::Cell;
 
 use smallvec::SmallVec;
 
+use super::central;
 use super::cmd::{BotCmd, GoalArgs, GoalChoice, GoalKind, GoalMask, PairKind, PairOrder};
 use super::combat::Combat;
-use super::central;
 use super::ctx::Ctx;
 use super::director::{self, Ask, AskRequest, Decided, Director, Situation, Trigger, What};
 use super::goals::social::{self, ChatEvent, Social};
@@ -534,6 +534,8 @@ impl Brain {
         // A pack carrier is left alone: a back-slot change could replace or drop the pack.
         if !pack_busy {
             super::gear::duty(ctx, self.goal.as_ref().map(Goal::kind));
+            // Open duty: a bot out of a fight opens the unidentified pieces its bag holds.
+            super::gear::open::duty(ctx);
         }
         // Potion duty: drinks a health or mana potion the bag holds when a fight goes badly.
         super::consumables::duty(ctx);

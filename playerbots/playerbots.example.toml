@@ -88,6 +88,10 @@ needs_drive = 1.0
 # A bot in a fight drinks the health potion it carries under 40 % health (the mana potion under
 # 20 % mana). Off: bots never use a potion on their own.
 potions = true
+# A bot out of a fight opens the unidentified pieces its bag holds (the "Unidentified" equipment
+# and pouches a monster leaves), so the piece becomes wearable and the pouch its goods. Off: bots
+# never open one.
+open_unidentified = true
 # Let bots trade with real players too. Off: a bot only trades with other bots and declines every
 # trade request of a character that is not one of ours, so nobody can farm the goods and gold the
 # bots mint for themselves (gm_bootstrap).
