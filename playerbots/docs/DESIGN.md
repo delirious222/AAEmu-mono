@@ -71,8 +71,10 @@ aa-world` (only for shared baked file types); nothing else depends on anything i
 ## Goals and behaviour
 
 Each bot has a **persona**: an archetype (class + rotation, from the original's
-`BotArchetypes.json`/`BotRotations`) and temperament weights (quester, duelist, trader, merchant,
-homebody). A utility scorer picks the next goal when the current one finishes or fails; the
+`BotArchetypes.json`/`BotRotations`) and a temperament of personality traits (quester, combat,
+duelist, trader, merchant, homebody, fisher, crafter, sailor, farmer, socialite — see
+[Personality traits drive the goals](#personality-traits-drive-the-goals-rosterrs-behavior-goal_drive)).
+A utility scorer picks the next goal when the current one finishes or fails; the
 optional LLM director may plan among the same eligible goals (and concrete variants of them)
 instead (see [LLM control and the agent API](#llm-control-and-the-agent-api)).
 
@@ -279,7 +281,7 @@ count in `QuestNeeds`. A chat deal re-checks `QuestNeeds` when the meeting start
 taken since may need the goods.
 
 `MarketState` is one pointer per bot (`Option<Box<Inner>>`, allocated by the first gain the ledger
-counts), because the per-bot budget is tight (`size_of::<Bot>() < 3200`). The brain scores
+counts), because the per-bot budget is tight (`size_of::<Bot>() < 3360`). The brain scores
 `GoalKind::Auction` and `GoalKind::Market` only through their own `score` functions (0 while they
 are stubs, so no bot picks them); forcing one from the web UI makes it fail with `NotImplemented`,
 which switches it off for that bot. The brain's failure cooldowns are whole seconds in a `u32`
@@ -323,7 +325,7 @@ conflict and war only, and false for a zone group the server has not announced.
 `GoalMask` (`u32`, 32 goals; a compile-time check fails the build when the goals outgrow it). The
 failure cooldown table is allocated by a goal's first failure, so a bot that never failed a goal
 pays one pointer for it. With eighteen goals, the zone table, the guild state, the pvp memory and the farm memory,
-`size_of::<Bot>()` is 3192 bytes (limit 3200) and `Goal` stays 152: a new per-bot structure belongs
+`size_of::<Bot>()` is 3216 bytes (limit 3360, 24 of them the 11 personality traits) and `Goal` stays 152: a new per-bot structure belongs
 behind a pointer (the farm memory is one `Option<Box<FarmMem>>` in the market state, the running
 farm machine one `Option<Box<Machine>>` in the goal).
 
@@ -947,7 +949,7 @@ into packets.
 | `goals/guild.rs` | The goal: with a `PartyPurpose::Guild` order the founding (without one, when an operator forces it, a wish). Its score is 0: the wish itself (`CoordHandle::request_guild`) is posted by the duty. |
 
 **Per-bot cost.** `BotState::guild` is `GuildState(Option<Box<Mem>>)`: one pointer until the first
-guild packet or duty tick with the feature on. `size_of::<Bot>()` is 3192 with it and the other features (limit 3200).
+guild packet or duty tick with the feature on. `size_of::<Bot>()` is 3216 with it and the other features (limit 3360).
 
 **Founding through the coordinator.** The duty posts a `GuildWish` when the bot can sign a charter; the
 bot goes on with its day and the coordinator keeps the wish for 20 minutes. `Coordinator::form_guilds` runs on
@@ -999,8 +1001,8 @@ Everything is behind `[pvp] enabled`. The pieces:
 **State.** `BotState::pvp` is one pointer (`Option<Box<PvpMem>>`, allocated by the first use): the
 backpack templates of the characters in view, the shun table, blocked posts, the flee in progress,
 war kill counts and the last honor the server said. The one cheap per-unit fact is the `U_PACK`
-flag in `Unit::flags` (the backpack slot is occupied). `size_of::<Bot>()` is 3192 bytes with the guild and the other features (limit
-3200).
+flag in `Unit::flags` (the backpack slot is occupied). `size_of::<Bot>()` is 3216 bytes with the guild and the other features (limit
+3360).
 
 **Protocol.** The backpack is equipment slot 26 (`BACKPACK_SLOT`); a character's state packet carries
 it in its equipment block, `SCUnitEquipmentsChangedPacket` (0x094: `u8 count`, then `u8 slot` and an
@@ -1388,7 +1390,7 @@ Gear -> Plan -> Shore -> Summon -> Board -> Sail -> Land            Abort (every
 - **Memory**: `VehicleState` is one pointer (the `Sailor` is allocated by the first sail goal or
   summon and kept), `Sail` is one boxed `Machine` (a few hundred bytes while a trip runs), the sea
   map is 664 KiB once (and the deep one 664 KiB more once a large hull sails). `size_of::<Bot>()`
-  is 3192 bytes (limit 3200), `Goal` is 152 bytes (limit 160); the hull data and the route live
+  is 3216 bytes (limit 3360), `Goal` is 152 bytes (limit 160); the hull data and the route live
   in the boxed machine.
 - **Live behaviour of the rowboat** (QA server, scroll 17906, slave 15): the boat takes 10 to 20 s
   from the cast to the bind, the helm probe finds the documented steering sign, the boat holds its
@@ -1552,6 +1554,32 @@ Three additions make the brain spend less time doing nothing and more time doing
   loot makes it — buy or gather the materials, work the bench — instead of idling on a wish it
   cannot satisfy. Every fallback ends in an honest skip with a visible reason, never in a GM
   shortcut.
+
+## Personality traits drive the goals (`roster.rs`, `[behavior] goal_drive`)
+
+The per-goal weights in the config (`quest = 1.0`, `grind = 0.1`, ...) are gone as a source of
+truth. Every bot's **temperament** in the roster now carries the full trait set — `quester`,
+`combat`, `duelist`, `trader`, `merchant`, `homebody`, `fisher`, `crafter`, `sailor`, `farmer`,
+`socialite` — and `brain::base_weights` derives every goal's weight from it, each with a floor:
+
+- Quest `d·(0.25 + 1.5·quester + 0.2·combat)`, Grind `d·(0.15 + 1.2·combat + 0.3·(1−quester))`,
+  Duel `d·(0.1 + 1.5·duelist)`, Trade `d·(0.1 + 1.2·trader + 0.5·socialite)`,
+  TradeRun `d·(0.1 + 1.4·merchant)`, Housing `d·(0.1 + 1.1·homebody)`,
+  Crafting `d·(0.2 + 1.3·crafter)`, Rest/Wander `d·(0.3 + …·homebody)`.
+- The goals that score themselves read the traits directly: sailing weighs the `sailor` and
+  `merchant` traits, farm runs the `farmer` and `merchant` ones, fishing the `fisher` one,
+  ganks and war zones the `duelist`, auction visits the `merchant`, dungeon trips the `duelist`.
+- `behavior.goal_drive` (0..=2, default 1) dials the whole brain — base-weighted and
+  self-scoring goals alike; 0 switches it off. The old weight keys are still parsed but ignored.
+
+New bots get a varied profile (`Temperament::random`: every trait mild 0.1–0.6, one dominant
+0.8–1.0, a third of the bots a second strong trait); a version-1 roster migrates on load to
+`Temperament::derived(id)`, deterministic per bot id, so the same bot keeps the same personality
+across restarts. The floors mean no bot ever scores all zero while the brain is on — the old
+"all weights 0 (or all cooling down) → idle forever" trap of the level-1 bots is closed: a failed
+goal cools down for a minute, and the bot pivots to the always-available fillers (Wander moves it
+somewhere new, Rest recovers) until the situation makes the other goals reachable again. Only
+`goal_drive = 0` (or a carried pack/catch) changes that fallback.
 
 ## Population: census, economy board and director
 

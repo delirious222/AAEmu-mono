@@ -80,11 +80,7 @@ impl Field {
                 role: crate::bot::companion::duty::role_of(ctx.persona.archetype.role),
                 lead: (ctx.persona.profile.dedication + ctx.persona.profile.chatty) * 0.5,
                 explore: ctx.persona.profile.explorer,
-                quest: if ctx.cfg.behavior.quest > 0.0 {
-                    ctx.persona.temper.quester
-                } else {
-                    0.0
-                },
+                quest: ctx.persona.temper.quester,
                 forage: if self.forage_allowed && work::forage_ready(ctx) {
                     0.65 + 0.35 * ctx.persona.temper.merchant
                 } else {

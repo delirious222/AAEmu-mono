@@ -901,7 +901,7 @@ fn nothing_due_means_a_harvest_run_is_over_at_once() {
 }
 
 #[test]
-fn the_goal_scores_itself_and_a_homebody_merchant_likes_it_most() {
+fn the_goal_scores_itself_and_a_farmer_merchant_likes_it_most() {
     use crate::config::BehaviorCfg;
     use crate::roster::Temperament;
     assert_eq!(
@@ -911,12 +911,12 @@ fn the_goal_scores_itself_and_a_homebody_merchant_likes_it_most() {
     let neutral = super::weight(&Temperament::NEUTRAL);
     assert!((neutral - 0.35).abs() < 1e-6);
     let keen = Temperament {
-        homebody: 1.0,
+        farmer: 1.0,
         merchant: 1.0,
         ..Temperament::NEUTRAL
     };
     let wild = Temperament {
-        homebody: 0.0,
+        farmer: 0.0,
         merchant: 0.0,
         ..Temperament::NEUTRAL
     };
