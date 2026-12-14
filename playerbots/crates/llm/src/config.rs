@@ -47,12 +47,48 @@ pub struct LlmConfig {
     /// model again as the bot's own memories, quoted as data).
     pub director_notes: bool,
     pub director_needs: bool,
+    /// Path of a local GGUF model (`llama.cpp` file). When set, `playerbots` starts (or finds) a
+    /// local `llama-server.exe` with this model at startup and every request goes to it; the
+    /// remote endpoint (`base_url`, `api_key_env`) is then ignored — local wins over remote.
+    pub local_gguf: String,
+    /// Path of the `llama-server.exe` to run. Empty: auto-discover (the `PATH`, next to the
+    /// playerbots executable, then the LM Studio runtime backends, newest first, and the first
+    /// one that answers `--version` wins).
+    pub local_server: String,
+    /// Port of the local server; `0` picks a free one.
+    pub local_port: u16,
+    /// GPU layers to offload; `0` = size automatically from the free VRAM (all layers when they
+    /// fit, a fraction when they do not, `0` — CPU only — when there is no usable VRAM at all).
+    pub local_gpu_layers: u32,
+    /// Upper bound of the model context (KV cache included). The effective context is never
+    /// above it and may be lower, sized from the free VRAM.
+    pub local_max_context: u32,
+    /// VRAM the bots must never touch, in MiB: the owner's game client and everything else on
+    /// the GPU come first. The context (and, under pressure, the GPU offload itself) yields
+    /// before this reserve is eaten into.
+    pub local_reserve_mib: u32,
+    /// Seconds between two VRAM checks; `0` = no monitoring (not recommended with a GPU).
+    pub local_poll_secs: u32,
+    /// How long to wait for the local server to answer `/health` (a first Vulkan run compiles
+    /// its shaders, which can take half a minute or more).
+    pub local_start_timeout_secs: u32,
+    /// CPU threads for the local server; `0` = let llama.cpp decide.
+    pub local_threads: u32,
+    /// Build every request from the bot's own data (traits, journal, current state), with a
+    /// token budget that follows the VRAM pressure and the bot's activity. `false`: the plain
+    /// persona prompt as before.
+    pub bot_context: bool,
 }
 
 impl LlmConfig {
     /// Steps per director plan, clamped to 1..=5.
     pub fn plan_steps(&self) -> usize {
         usize::from(self.director_plan_steps.clamp(1, 5))
+    }
+
+    /// Whether a local GGUF model is configured (local mode: the remote endpoint is ignored).
+    pub fn is_local(&self) -> bool {
+        !self.local_gguf.trim().is_empty()
     }
 
     /// The shortest gap between two director requests of one bot, in milliseconds (at least
@@ -83,6 +119,14 @@ impl std::fmt::Debug for LlmConfig {
             .field("director_min_gap_secs", &self.director_min_gap_secs)
             .field("director_notes", &self.director_notes)
             .field("director_needs", &self.director_needs)
+            .field("local_gguf", &self.local_gguf)
+            .field("local_server", &self.local_server)
+            .field("local_port", &self.local_port)
+            .field("local_gpu_layers", &self.local_gpu_layers)
+            .field("local_max_context", &self.local_max_context)
+            .field("local_reserve_mib", &self.local_reserve_mib)
+            .field("local_poll_secs", &self.local_poll_secs)
+            .field("bot_context", &self.bot_context)
             .finish()
     }
 }
@@ -107,6 +151,16 @@ impl Default for LlmConfig {
             director_min_gap_secs: 120,
             director_notes: true,
             director_needs: true,
+            local_gguf: String::new(),
+            local_server: String::new(),
+            local_port: 0,
+            local_gpu_layers: 0,
+            local_max_context: 4096,
+            local_reserve_mib: 4096,
+            local_poll_secs: 20,
+            local_start_timeout_secs: 120,
+            local_threads: 0,
+            bot_context: true,
         }
     }
 }
@@ -187,5 +241,31 @@ mod tests {
         assert_eq!(cfg.model, "other");
         assert_eq!(cfg.max_concurrent, 5);
         assert_eq!(cfg.timeout_secs, 20);
+    }
+
+    #[test]
+    fn the_local_keys_default_off_and_parse() {
+        let cfg: LlmConfig = serde_json::from_str("{}").unwrap();
+        assert!(!cfg.is_local());
+        assert_eq!(cfg.local_gguf, "");
+        assert_eq!(cfg.local_server, "");
+        assert_eq!(cfg.local_port, 0);
+        assert_eq!(cfg.local_gpu_layers, 0, "0 = size from the free VRAM");
+        assert_eq!(cfg.local_max_context, 4096);
+        assert_eq!(cfg.local_reserve_mib, 4096);
+        assert_eq!(cfg.local_poll_secs, 20);
+        assert_eq!(cfg.local_start_timeout_secs, 120);
+        assert_eq!(cfg.local_threads, 0);
+        assert!(cfg.bot_context);
+        let cfg: LlmConfig = serde_json::from_str(
+            r#"{"local_gguf": "C:/m.gguf", "local_gpu_layers": 12, "bot_context": false}"#,
+        )
+        .unwrap();
+        assert!(cfg.is_local());
+        assert_eq!(cfg.local_gpu_layers, 12);
+        assert!(!cfg.bot_context);
+        // whitespace-only counts as off
+        let cfg: LlmConfig = serde_json::from_str(r#"{"local_gguf": " "}"#).unwrap();
+        assert!(!cfg.is_local());
     }
 }

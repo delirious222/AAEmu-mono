@@ -26,7 +26,7 @@ and an operator web UI, which the original does not have.
 | `aa-world` | `crates/world` | Static world knowledge, loaded once and shared read-only (`Arc<World>`): compact.sqlite3 subset (NPCs, factions, quests and their start requirements, skills with mana by level, doodad and item use skills, crafts with their requirements, specialty buyers and pack prices, housing with garden radii), server spawn files, spatial index, terrain heights (mmap of the baked grid), the navigation meshes (`nav`: locate, weighted A* + funnel, component tables; the main world's and the lazily opened instance worlds'), baked extras (housing areas, quest spheres, zones, map calibration). |
 | `aa-bake` | `crates/bake` | One-off extraction from the 1.2 client `game_pak` into the data dir: height grid, world map PNG + calibration, housing area polygons, quest sign spheres, zone sector grid, navigation meshes (the client's `.bai` navmesh as one memory-mappable file per world). |
 | `pb-web` | `crates/web` | Operator web UI (axum): JSON API + an embedded single-page map UI. Knows nothing about bots except the `BotHub` trait and snapshot types it defines. |
-| `pb-llm` | `crates/llm` | Optional OpenAI-compatible chat client with rate limit, concurrency cap and daily token budget. |
+| `pb-llm` | `crates/llm` | Optional chat client with rate limit, concurrency cap and daily token budget — remote (OpenAI-compatible) or local (a llama.cpp server child, see [The local LLM](#the-local-llm-pb-llm-localllm)). |
 | `playerbots` | `crates/playerbots` | The binary: config, roster, bot runtime (connection lifecycle, world view, movement, combat), goals (quest, grind, duel, trade, trade run, housing, rest), coordinator, web hub, CLI (`run`, `bake`, `grant-gm-sql`). |
 
 Dependency direction: `playerbots → {aa-proto, aa-world, aa-bake, pb-web, pb-llm}`; `aa-bake →
@@ -354,12 +354,61 @@ the goal arguments in the brain. Of the four features only gear adds a field (`B
 pointer): the director and the chat styles live in the brain's boxed chat state, presence and the
 explore memory in the hub and the journal. `size_of::<Bot>()` is 3144 bytes with all four.
 
+## The local LLM (`pb-llm::local`)
+
+`[llm] local_gguf` points at a llama.cpp GGUF model file. When it is set, `playerbots` starts (or
+finds) a **`llama-server.exe` child** at startup — one process for the owner to launch — points
+the shared `Llm` client at `http://127.0.0.1:<port>/v1` and kills the server on shutdown. The
+remote endpoint is then ignored (local wins; the two never mix). Everything else about the
+client is unchanged: the same filtering, rate limits, budgets and canned fallbacks serve both
+backends.
+
+**Why a child process, not an in-process inference crate** (`llama-cpp-2`): the engine builds in
+seconds from a prebuilt binary — none of CMake, a CUDA toolkit or a long fragile C++ build is
+needed — a hung or crashed engine cannot take the bots down with it, and the server speaks the
+same `/v1/chat/completions` as the remote endpoint, so the client code is identical. The binary
+is discovered in order: `llm.local_server`, the `PATH`, next to the playerbots executable, the
+working directory, then the LM Studio runtime backends (newest first) — each candidate must
+answer `--version`, which skips the LM Studio wrappers that only run inside their host.
+
+**VRAM discipline** (the owner's game client has priority):
+- Before the model loads, `nvidia-smi` gives the free memory; the GGUF header (a small parser
+  reads `block_count`, `head_count(_kv)`, `embedding_length` before the tensors) gives the KV
+  cost per token. `sizing` then picks the GPU layer count (all layers while
+  `model + headroom` fits into `free - local_reserve_mib`, a fraction when it does not, CPU
+  when nothing usable is left) and the context (at most `local_max_context`, shrunk to what the
+  KV cache can afford, never below 512).
+- `local::monitor` (a task) polls the memory every `local_poll_secs`. The prompt budget drops
+  `rich (6000 chars) → tight (2800) → minimal (1200)` as the free memory closes on the reserve;
+  after three critical polls in a row the server restarts **on the CPU** (half the context) and
+  moves back when there is room again. A failed restart is not fatal: the requests fail and the
+  bots fall back to their canned lines until the memory frees up.
+
+**Per-bot dynamic context** (`[llm] bot_context`, default on): every request is built from what
+this one bot is — `pb_llm::BotContext` rendered by the bot side (`social::llm_context_of`) from
+its 11 personality traits (strongest first), its journal (the newest notes, the last zones it
+travelled) and its current state (goal, level, zone, health, purse, who is near) — and appended
+to the persona system prompt as *data, not instructions*. Its length follows two dials:
+`botctx::prompt_budget` (set by the monitor; the client truncates the system text and drops the
+oldest history lines to it, JSON-mode requests exempt) and `botctx::activity_budget` (a bot in a
+fight gets 40 %, a working one 70 %, an idle one the full budget). The director's prompt shows
+the bot's strongest traits too, and its situation text is cut to the budget the same way.
+
+| Part | Where | What |
+| --- | --- | --- |
+| `LocalHandle`, `ensure`, `find_server`, `spawn_server`, `wait_healthy` | pb-llm `local.rs` | The child server: discover the binary, size it, start it, wait for `/health`; the handle kills the child on drop, the port never changes. |
+| `vram_mib`, `gguf_info`, `sizing` | pb-llm `local.rs` | The measurements and the pure sizing decision (tested without a GPU). |
+| `monitor`, `restart` | pb-llm `local.rs` | The watchdog: budget ladder, CPU demotion after three critical polls, GPU return. |
+| `PROMPT_CAP`, `set_prompt_budget`, `activity_budget` | pb-llm `botctx.rs` | The process-wide prompt budget the monitor writes and the client applies. |
+| `BotContext::render` | pb-llm `botctx.rs` | The per-bot context block, degrading by budget (places → notes → surroundings). |
+| `llm_context_of`, `Inputs.llm_context` | `bot/goals/social.rs` | Fills the context from the bot's `Ctx` (traits, journal, state) and appends it to the chat requests. |
+| `Llm::from_config` (local branch) | pb-llm `client.rs` | Local mode: no API key, the base URL the runtime passed; the remote endpoint is ignored. |
+
 ## LLM control and the agent API
 
 Two ways for a model to steer the bots more finely than "pick a goal": the in-process **director**
 (`bot/director.rs`, `[llm] director = true`) and the **agent API** for an LLM outside the process
-(`pb-web` `agent.rs`, `playerbots` `agent.rs`, the `playerbots mcp` bridge in `agent/mcp.rs`).
-Both end in the same place: a goal started once with [`GoalArgs`] (`Brain::queue_with`), which the
+(`pb-web` `agent.rs`, `playerbots` `agent.rs`, the `playerbots mcp` bridge in `agent/mcp.rs`).Both end in the same place: a goal started once with [`GoalArgs`] (`Brain::queue_with`), which the
 goal reads (`Wander` walks to `dest` and strolls there; `Explore` reads `zone`, `Farm` reads `wild`).
 
 | Part | Where | What |

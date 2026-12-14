@@ -631,15 +631,26 @@ pub fn notes_shown(notes: &crate::journal::Notes) -> SmallVec<[String; NOTES_SHO
 
 /// The system text for the director's question (the client adds the JSON contract).
 pub fn system_prompt(f: &Facts<'_>) -> String {
+    // the strongest traits, so the plan fits the personality (data, not instructions)
+    let mut traits: Vec<(&'static str, f32)> = f
+        .temper
+        .values()
+        .into_iter()
+        .zip(crate::roster::Temperament::FIELDS)
+        .map(|(v, name)| (name, v))
+        .collect();
+    traits.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let traits = pb_llm::botctx::traits_text(&traits);
     format!(
-        "You play {}, a {} {} in the online game ArcheAge. Temperament: {}. Decide what this \
-character does next, the way a real player with this temperament and personality would. Prefer \
-variety over repeating the same activity, look after the character's health, and keep a note only \
-when something is worth remembering.",
+        "You play {}, a {} {} in the online game ArcheAge. Temperament: {} (you love: {}). \
+Decide what this character does next, the way a real player with this temperament and \
+personality would. Prefer variety over repeating the same activity, look after the character's \
+health, and keep a note only when something is worth remembering.",
         flat(f.name),
         flat(f.race),
         flat(f.class),
-        temperament_text(f.dominant)
+        temperament_text(f.dominant),
+        traits
     )
 }
 
@@ -1078,6 +1089,7 @@ mod tests {
                 race: "Nuian",
                 class: "Darkrunner",
                 dominant: "quester",
+                temper: &crate::roster::Temperament::NEUTRAL,
                 zone: Some("Solzreed"),
             },
             level: 12,

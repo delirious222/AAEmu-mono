@@ -637,3 +637,80 @@ async fn the_key_never_shows_up_in_debug_output_or_error_text() {
     let err = llm.chat(ChatRequest::simple("s", "u")).await.unwrap_err();
     assert!(!format!("{err:?} {err}").contains(KEY));
 }
+
+#[tokio::test]
+async fn the_vram_budget_truncates_the_prompt_and_keeps_the_newest_line() {
+    let mock = mock_ok("fine").await;
+    let llm = llm(&mock);
+    crate::botctx::set_prompt_budget(120);
+    let long = "word ".repeat(60); // 300 chars
+    let reply = llm
+        .chat(ChatRequest::simple(
+            "a system line that is fairly long as well",
+            &long,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(reply.text, "fine");
+    let body = mock.request(0).json();
+    let system = body["messages"][0]["content"].as_str().unwrap();
+    let user = body["messages"][1]["content"].as_str().unwrap();
+    assert!(system.chars().count() <= 120, "{system}");
+    assert!(user.chars().count() <= 120, "{user}");
+    assert!(
+        user.ends_with("word "),
+        "the cut keeps whole words where it can: {user}"
+    );
+    crate::botctx::set_prompt_budget(0);
+    // the budget of 0 is off again: a long history travels whole
+    let reply = llm
+        .chat(ChatRequest {
+            system: "be brief".into(),
+            messages: vec![Msg::user("old ".repeat(100)), Msg::user("new")],
+            max_tokens: None,
+            json: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(reply.text, "fine");
+    let body = mock.request(1).json();
+    assert_eq!(body["messages"][1]["content"].as_str().unwrap().len(), 400);
+}
+
+/// The real thing, on the owner's machine: starts the local server the way `playerbots` does and
+/// asks it for one line. Ignored by default (it needs the model file and the engine on disk);
+/// run with `cargo test -p pb-llm -- --ignored the_local_server`.
+#[tokio::test]
+#[ignore]
+async fn the_local_server_comes_up_and_serves() {
+    let model = "C:/AAEmu-mono/Ministral-3.Q4_K_S.gguf";
+    if !std::path::Path::new(model).is_file() {
+        return; // nothing to test on this machine
+    }
+    let cfg = LlmConfig {
+        enabled: true,
+        local_gguf: model.into(),
+        local_start_timeout_secs: 180,
+        ..LlmConfig::default()
+    };
+    let handle = crate::local::ensure(&cfg)
+        .await
+        .expect("the local server starts")
+        .expect("a configured local model gives a handle");
+    assert!(handle.up().await);
+    // (what main.rs does: the client points at the local server, no key)
+    let cfg = LlmConfig {
+        base_url: handle.base_url(),
+        ..cfg
+    };
+    let llm = Llm::with_key(&cfg, String::new());
+    let reply = llm
+        .chat(ChatRequest::simple(
+            "You are a pirate. Answer in five words.",
+            "Sail?",
+        ))
+        .await
+        .expect("the local model answers");
+    assert!(!reply.text.is_empty(), "{}", reply.text);
+    handle.stop().await;
+}
