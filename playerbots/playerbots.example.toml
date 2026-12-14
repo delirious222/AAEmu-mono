@@ -604,9 +604,20 @@ chatter_gap_secs = 60
 reply_to_bots = false
 
 [llm]
-# Optional chat / decision add-on for any OpenAI-compatible endpoint. Off by default; the bots
-# work the same without it. The key is read from the environment variable named below, never from
-# this file:   export DEEPSEEK_API_KEY=sk-...   (PowerShell: $env:DEEPSEEK_API_KEY = "sk-...")
+# Optional chat / decision add-on. Two backends, mutually exclusive — the local one wins when
+# both are set:
+# - local: a llama.cpp server (llama-server.exe) playerbots starts with itself, on the GGUF file
+#   named below (a single process to launch; the server dies with playerbots). No API key, no
+#   internet, no per-token cost. The engine binary is auto-discovered (PATH, next to the
+#   playerbots exe, then the LM Studio runtime backends — the first that answers `--version`
+#   wins); pin one with `local_server`. The context and the GPU layers are sized from the free
+#   VRAM before the model loads, the VRAM is watched while it runs: the owner's applications
+#   (the game client first) keep their `local_reserve_mib`, and when the memory tightens the
+#   bots' prompts shorten and, if it stays tight, the model finishes on the CPU — nothing
+#   crashes, the bots just get quieter.
+# - remote: any OpenAI-compatible endpoint (DeepSeek by default). Off by default; the bots work
+#   the same without it. The key is read from the environment variable named below, never from
+#   this file:   export DEEPSEEK_API_KEY=sk-...   (PowerShell: $env:DEEPSEEK_API_KEY = "sk-...")
 #
 # With it on, bots answer players with a line the model writes in character (the canned table
 # stays as the fallback) and, with `director = true`, the model sometimes picks a bot's next goal.
@@ -615,6 +626,32 @@ reply_to_bots = false
 # lines and their own scoring. Replies are filtered before they are sent (no commands, links,
 # "I am an AI"; at most 120 characters).
 enabled = false
+# The local model: a GGUF file (llama.cpp format). Empty = local off.
+local_gguf = ""
+#local_gguf = "C:/models/Ministral-3.Q4_K_S.gguf"
+# Pin the server binary (empty = auto-discover, see above).
+local_server = ""
+# Port of the local server; 0 picks a free one.
+local_port = 0
+# GPU layers to offload; 0 = size from the free VRAM (all layers when they fit).
+local_gpu_layers = 0
+# Upper bound of the model context (KV cache included); the effective one may be lower.
+local_max_context = 4096
+# VRAM the bots never touch, in MiB — the game client and the desktop come first.
+local_reserve_mib = 4096
+# Seconds between two VRAM checks (0 = no monitoring); after three tight checks in a row the
+# model moves to the CPU until the memory frees up.
+local_poll_secs = 20
+# How long to wait for the server's /health (a first Vulkan run compiles shaders, up to a
+# minute).
+local_start_timeout_secs = 120
+# CPU threads for the server; 0 = llama.cpp decides.
+local_threads = 0
+# Per-bot request context: every prompt is built from the bot's own data — its personality
+# traits (the roster's 11), its journal (the newest notes, the zones it has travelled) and its
+# current state (goal, level, zone, who is near) — with a length that follows the VRAM pressure
+# and the bot's activity (in a fight: short; idle: rich). false: the plain persona prompt.
+bot_context = true
 base_url = "https://api.deepseek.com"
 model = "deepseek-chat"
 api_key_env = "DEEPSEEK_API_KEY"
