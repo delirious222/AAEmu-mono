@@ -1590,7 +1590,11 @@ impl Bot {
         self.real_near = self
             .state
             .any_character_within(WATCH_RADIUS, |id| hub.is_bot_char(id));
+        // Watched: anybody within the client's view radius — a real player farther than
+        // WATCH_RADIUS used to leave the bot at the sparse unseen rate, and the player saw it
+        // rubber-band (frozen at the last update, running animation, then a short snap).
         self.watched = self.real_near
+            || self.state.any_character_within(VIEW_RADIUS, |id| !hub.is_bot_char(id))
             || self
                 .state
                 .any_character_within(VIEW_RADIUS, |id| hub.is_bot_char(id));
