@@ -1969,8 +1969,9 @@ mod tests {
         // 3 KB plus the fight watch, the death/duel/gate notes and the unreachable-monster
         // pointer the behaviour fixes added (about 100 bytes); the merge with origin/main added
         // 40 more: the trade-pack field in the reactions (the death note was already counted by
-        // the survival branch); the ride state for the passenger duty added 40 more.
-        assert!(size_of::<Bot>() < 3320, "Bot is {} bytes", size_of::<Bot>());
+        // the survival branch); the ride state for the passenger duty added 40 more; the 11
+        // personality traits of the roster's temperament added 24.
+        assert!(size_of::<Bot>() < 3360, "Bot is {} bytes", size_of::<Bot>());
         assert!(size_of::<goals::Goal>() <= 160);
         // the command channel slot: boxed orders keep it at the size it had before the travel
         // commands (a `PartyOrder` unboxed would add 8 bytes)

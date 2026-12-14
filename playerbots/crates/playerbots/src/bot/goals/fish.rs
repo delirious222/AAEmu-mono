@@ -225,9 +225,9 @@ pub fn score(ctx: &Ctx<'_>) -> f32 {
         return 0.0;
     }
     if cast_point(ctx).is_some() || chum_target(ctx).is_some() {
-        1.0
+        0.6 + 0.8 * ctx.persona.temper.fisher
     } else if bank_near_school(ctx).is_some() {
-        0.4
+        0.4 * (0.6 + 0.8 * ctx.persona.temper.fisher)
     } else {
         0.0
     }

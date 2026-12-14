@@ -204,10 +204,10 @@ pub fn base_weight(_behavior: &BehaviorCfg, _temper: &Temperament) -> f32 {
     0.0
 }
 
-/// The weight of a sailing trip for a bot with this temperament: explorer and merchant types like
+/// The weight of a sailing trip for a bot with this temperament: sailors and merchant types like
 /// the sea, homebodies do not. About a fifth of the quest weight for a neutral bot.
 pub fn weight(temper: &Temperament) -> f32 {
-    0.2 * (0.3 + 0.7 * (1.0 - temper.homebody) + 0.7 * temper.merchant)
+    0.2 * (0.3 + 0.7 * temper.sailor + 0.5 * temper.merchant)
 }
 
 /// The score of the goal for this tick: 0 unless sailing is on, the bot is settled, healthy, in the
