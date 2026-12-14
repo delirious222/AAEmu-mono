@@ -71,16 +71,18 @@ reconnect_min_secs = 5
 reconnect_max_secs = 120
 
 [behavior]
-# Relative weights of the goals; 0 switches a goal off. Each bot also has a persona that scales
-# them (some bots like quests, some duels, some trading).
-quest = 1.0
-grind = 1.0
-duel = 0.3
-trade = 0.2
-trade_run = 0.3
-housing = 0.2
-rest = 0.4
-wander = 0.5
+# How the bots pick their goals: every bot carries personality traits in the roster (quester,
+# combat, duelist, trader, merchant, homebody, fisher, crafter, sailor, farmer, socialite) and the
+# brain weights the goals from them — there are no per-goal weights to set here any more. A new
+# or migrated bot gets a varied profile automatically (one or two dominant traits, the rest
+# mild), so the 300 bots spread over quests, combat, trade runs, farming, fishing, crafting,
+# sailing, housing and company instead of all doing the same thing.
+# The old per-goal weights (quest = 1.0, grind = 0.1, duel = 0.3, ...) are accepted in old config
+# files but ignored.
+# Global dial for the whole brain: 1.0 = the traits speak at full volume, 2.0 = twice as eager,
+# 0.5 = calmer, 0 = the brain is off (the bots only wander). Every weight keeps a floor, so no
+# bot idles for lack of a reachable goal.
+goal_drive = 1.0
 # 0 = every bot has the same temperament, 1 = the full spread stored in the roster.
 persona_spread = 0.6
 # How strongly a bot's needs and mood lean its goal choice, without any model: a frustrated bot

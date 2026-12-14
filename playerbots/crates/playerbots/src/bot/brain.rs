@@ -86,20 +86,24 @@ pub struct ScoreInput {
     pub blocked: GoalMask,
 }
 
-/// The configured weight of every goal scaled by the temperament, in [`GoalKind::index`] order.
+/// The weight of every goal from the bot's personality traits, in [`GoalKind::index`] order. The
+/// roster's temperament is the source of truth; the config only scales it globally
+/// (`behavior.goal_drive`). Every weight has a floor, so a bot always has a way to level, trade
+/// or roam — no weight of the old config could starve it into idleness any more.
 pub fn base_weights(b: &BehaviorCfg, t: &Temperament) -> [f32; GoalKind::COUNT] {
+    let d = b.goal_drive;
     let mut w = [0.0; GoalKind::COUNT];
-    w[GoalKind::Quest.index()] = b.quest * (0.4 + 1.2 * t.quester);
-    w[GoalKind::Grind.index()] = b.grind * (0.7 + 0.6 * (1.0 - t.quester));
-    w[GoalKind::Duel.index()] = b.duel * (0.2 + 1.6 * t.duelist);
-    w[GoalKind::Trade.index()] = b.trade * (0.2 + 1.6 * t.trader);
-    w[GoalKind::TradeRun.index()] = b.trade_run * (0.2 + 1.6 * t.merchant);
-    w[GoalKind::Housing.index()] = b.housing * (0.4 + 1.2 * t.homebody);
-    w[GoalKind::Rest.index()] = b.rest * (0.5 + t.homebody);
-    w[GoalKind::Wander.index()] = b.wander * (0.6 + 0.8 * t.homebody);
+    w[GoalKind::Quest.index()] = d * (0.25 + 1.5 * t.quester + 0.2 * t.combat);
+    w[GoalKind::Grind.index()] = d * (0.15 + 1.2 * t.combat + 0.3 * (1.0 - t.quester));
+    w[GoalKind::Duel.index()] = d * (0.1 + 1.5 * t.duelist);
+    w[GoalKind::Trade.index()] = d * (0.1 + 1.2 * t.trader + 0.5 * t.socialite);
+    w[GoalKind::TradeRun.index()] = d * (0.1 + 1.4 * t.merchant);
+    w[GoalKind::Housing.index()] = d * (0.1 + 1.1 * t.homebody);
+    w[GoalKind::Rest.index()] = d * (0.3 + 0.9 * t.homebody);
+    w[GoalKind::Wander.index()] = d * (0.3 + 0.7 * t.homebody);
     // (the travel, market, guild, pvp, event, party and farming goals own their weights, see
     // `own_scores`)
-    w[GoalKind::Dungeon.index()] = super::goals::dungeon::base_weight(b, t);
+    w[GoalKind::Dungeon.index()] = d * super::goals::dungeon::base_weight(b, t);
     w[GoalKind::Sail.index()] = super::goals::sail::base_weight(b, t);
     w[GoalKind::Auction.index()] = super::goals::auction::base_weight(b, t);
     w[GoalKind::Market.index()] = super::goals::market::base_weight(b, t);
@@ -115,7 +119,7 @@ pub fn base_weights(b: &BehaviorCfg, t: &Temperament) -> [f32; GoalKind::COUNT] 
     w[GoalKind::Wagon.index()] = super::goals::wagon::base_weight(b, t);
     // the crafting goal owns its eligibility (the `[crafting]` config and the recipe's
     // availability decide, see `own_scores` and `gate`)
-    w[GoalKind::Crafting.index()] = 1.0;
+    w[GoalKind::Crafting.index()] = d * (0.2 + 1.3 * t.crafter);
     w
 }
 
@@ -820,6 +824,34 @@ impl Brain {
         base[..STORED_BASE_WEIGHTS].copy_from_slice(&self.base);
         let mut s = scores(&base, &input);
         own_scores(ctx, &base, blocked, &mut s);
+        // The self-scoring goals compute their weight from the temperament inside their own
+        // `score`, so the global drive never reached them: scale them here too, so
+        // `behavior.goal_drive` dials the whole brain and not only the base-weighted goals.
+        let gdrive = ctx.cfg.behavior.goal_drive;
+        if gdrive != 1.0 {
+            // (the dungeon's stub weight is scaled in `base_weights`, the others here)
+            for kind in [
+                GoalKind::Sail,
+                GoalKind::Auction,
+                GoalKind::Market,
+                GoalKind::Guild,
+                GoalKind::Gank,
+                GoalKind::Warzone,
+                GoalKind::Event,
+                GoalKind::Companion,
+                GoalKind::Farm,
+                GoalKind::Explore,
+                GoalKind::Gear,
+                GoalKind::Wagon,
+                GoalKind::Siege,
+                GoalKind::Work,
+                GoalKind::Fish,
+                GoalKind::Delivery,
+                GoalKind::FieldParty,
+            ] {
+                s[kind.index()] *= gdrive;
+            }
+        }
         let work = GoalKind::Work.index();
         s[work] = own_score(blocked, work, || super::goals::work::score(ctx));
         let fish = GoalKind::Fish.index();
@@ -1484,15 +1516,42 @@ mod tests {
     }
 
     #[test]
-    fn config_weights_reach_the_scores() {
-        let b = BehaviorCfg {
-            quest: 0.0,
-            grind: 5.0,
-            ..BehaviorCfg::default()
+    fn trait_weights_and_the_global_drive_reach_the_scores() {
+        // the temperament is the source of truth; the config only dials the whole brain
+        let w = base_weights(&BehaviorCfg::default(), &Temperament::NEUTRAL);
+        assert!((w[GoalKind::Quest.index()] - (0.25 + 1.5 * 0.5 + 0.2 * 0.5)).abs() < 1e-6);
+        assert!(w[GoalKind::Grind.index()] > w[GoalKind::Wander.index()]);
+        let keen = Temperament {
+            crafter: 1.0,
+            ..Temperament::NEUTRAL
         };
-        let w = base_weights(&b, &Temperament::NEUTRAL);
-        assert_eq!(w[GoalKind::Quest.index()], 0.0);
-        assert!(w[GoalKind::Grind.index()] > w[GoalKind::Wander.index()] * 4.0);
+        let calm = Temperament {
+            crafter: 0.0,
+            ..Temperament::NEUTRAL
+        };
+        let w = base_weights(&BehaviorCfg::default(), &keen);
+        assert!(w[GoalKind::Crafting.index()] > base()[GoalKind::Crafting.index()]);
+        assert!(
+            w[GoalKind::Crafting.index()]
+                > base_weights(&BehaviorCfg::default(), &calm)[GoalKind::Crafting.index()]
+        );
+        // the drive scales every goal and 0 switches the whole brain off
+        let loud = base_weights(
+            &BehaviorCfg {
+                goal_drive: 2.0,
+                ..BehaviorCfg::default()
+            },
+            &Temperament::NEUTRAL,
+        );
+        assert!((loud[GoalKind::Quest.index()] - 2.0 * 1.1).abs() < 1e-6);
+        let off = base_weights(
+            &BehaviorCfg {
+                goal_drive: 0.0,
+                ..BehaviorCfg::default()
+            },
+            &Temperament::NEUTRAL,
+        );
+        assert!(off.iter().all(|v| *v == 0.0));
     }
 
     #[test]
@@ -1539,22 +1598,17 @@ mod tests {
     }
 
     #[test]
-    fn blocked_goals_and_zero_weights_never_win() {
-        let b = BehaviorCfg {
-            wander: 0.0,
-            ..BehaviorCfg::default()
-        };
-        let base = base_weights(&b, &Temperament::NEUTRAL);
+    fn blocked_goals_never_win_and_an_empty_table_picks_nothing() {
+        let base = base_weights(&BehaviorCfg::default(), &Temperament::NEUTRAL);
         let mut i = input(100);
         i.blocked = (1 << GoalKind::Grind.index()) | (1 << GoalKind::Quest.index());
         let s = scores(&base, &i);
         assert_eq!(s[GoalKind::Grind.index()], 0.0);
         assert_eq!(s[GoalKind::Quest.index()], 0.0);
-        assert_eq!(s[GoalKind::Wander.index()], 0.0);
         let mut rng = fastrand::Rng::with_seed(7);
         for _ in 0..2000 {
             let g = choose(&s, &mut rng).unwrap();
-            assert!(![GoalKind::Grind, GoalKind::Quest, GoalKind::Wander].contains(&g));
+            assert!(![GoalKind::Grind, GoalKind::Quest].contains(&g));
         }
         assert_eq!(choose(&[0.0; GoalKind::COUNT], &mut rng), None);
     }
@@ -1665,9 +1719,9 @@ mod tests {
         let w = base();
         assert!(w[GoalKind::Dungeon.index()] > 0.0);
         assert_eq!(w[GoalKind::Sail.index()], 0.0);
-        // ... the other goals' numbers are what they were
-        assert_eq!(w[GoalKind::Quest.index()], 1.0 * (0.4 + 1.2 * 0.5));
-        assert_eq!(w[GoalKind::Wander.index()], 0.5 * (0.6 + 0.8 * 0.5));
+        // ... the other goals' numbers are what the trait formulas say
+        assert!((w[GoalKind::Quest.index()] - (0.25 + 1.5 * 0.5 + 0.2 * 0.5)).abs() < 1e-6);
+        assert!((w[GoalKind::Wander.index()] - (0.3 + 0.7 * 0.5)).abs() < 1e-6);
         let s = scores(&w, &input(100));
         assert_eq!(s[GoalKind::Dungeon.index()], w[GoalKind::Dungeon.index()]);
         assert_eq!(s[GoalKind::Sail.index()], 0.0);
@@ -1748,6 +1802,27 @@ mod tests {
         let b = [1.0; GoalKind::COUNT];
         assert_eq!(scores(&b, &i)[last.index()], 0.0);
         assert!(scores(&b, &i)[GoalKind::Quest.index()] > 0.0);
+    }
+
+    #[test]
+    fn a_bot_that_cannot_quest_or_grind_still_pivots_to_a_filler() {
+        // A failing goal cools down for a minute; with the old config weights a bot whose
+        // remaining weights were 0 idled for good. The trait floors keep the fillers above 0
+        // whenever the brain is on, so `choose` always has something and `pick`'s fallback
+        // wanders the bot off (the situation changes, the cooled-down goals come back).
+        let base = base_weights(&BehaviorCfg::default(), &Temperament::NEUTRAL);
+        let mut i = input(100);
+        i.blocked = (1 << GoalKind::Quest.index())
+            | (1 << GoalKind::Grind.index())
+            | (1 << GoalKind::Duel.index());
+        let s = scores(&base, &i);
+        assert!(s[GoalKind::Wander.index()] > 0.0);
+        assert!(s[GoalKind::Rest.index()] > 0.0);
+        let mut rng = fastrand::Rng::with_seed(3);
+        for _ in 0..500 {
+            let g = choose(&s, &mut rng).unwrap();
+            assert!(![GoalKind::Quest, GoalKind::Grind, GoalKind::Duel].contains(&g));
+        }
     }
 
     #[test]

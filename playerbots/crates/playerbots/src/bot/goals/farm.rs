@@ -294,10 +294,10 @@ pub fn base_weight(_behavior: &BehaviorCfg, _temper: &Temperament) -> f32 {
     0.0
 }
 
-/// The weight of a farm run for a bot with this temperament: a farmer is a homebody or a merchant
-/// at heart. About a third of the quest weight for a neutral bot.
+/// The weight of a farm run for a bot with this temperament: the farmer trait leads, merchants
+/// and homebodies like it too. About a third of the quest weight for a neutral bot.
 pub fn weight(temper: &Temperament) -> f32 {
-    0.35 * (0.5 + 0.5 * temper.homebody + 0.5 * temper.merchant)
+    0.35 * (0.4 + 0.8 * temper.farmer + 0.4 * temper.merchant)
 }
 
 /// The score of the goal for this tick. 0 keeps the bot from picking it. Called whenever the brain

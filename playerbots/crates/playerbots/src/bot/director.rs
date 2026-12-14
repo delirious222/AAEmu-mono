@@ -1043,10 +1043,10 @@ mod tests {
         let list = eligible_goals(&s);
         assert!(!list.contains(&GoalKind::Quest) && !list.contains(&GoalKind::Grind));
         assert!(!list.contains(&GoalKind::Housing));
-        // a weight of 0 in the config switches a goal off for the scoring, and so for the director
+        // the goal drive of 0 switches the whole brain off, and so the director's list empties
         let base = base_weights(
             &BehaviorCfg {
-                duel: 0.0,
+                goal_drive: 0.0,
                 ..BehaviorCfg::default()
             },
             &Temperament::NEUTRAL,

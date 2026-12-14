@@ -25,17 +25,24 @@ use tokio_util::sync::CancellationToken;
 use crate::archetype::Archetype;
 use crate::names;
 
-/// File format version of the roster.
-pub const ROSTER_VERSION: u32 = 1;
+/// File format version of the roster. 2: the temperament holds the full trait set (the 1.x
+/// five-trait one is regenerated deterministically from the bot id on load, see
+/// [`Temperament::derived`]).
+pub const ROSTER_VERSION: u32 = 2;
 /// The roster file is written at most this often while bots change it.
 pub const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
-/// How much a bot cares about each kind of activity (0..=1). The brain scales the goal weights
-/// of the config with these.
+/// How much a bot cares about each kind of activity (0..=1 each). The brain weights the goals
+/// with these — there are no per-goal weights in the config any more, the roster's traits are the
+/// source of truth (the config keeps only a global intensity, `[behavior] goal_drive`). The
+/// exploration love is the profile's `explorer` trait, not one of these.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Temperament {
     /// Likes quests.
     pub quester: f32,
+    /// Likes killing monsters (grinding, and leaning quests that fight).
+    pub combat: f32,
     /// Likes fights and duels.
     pub duelist: f32,
     /// Likes trading with other players.
@@ -44,61 +51,129 @@ pub struct Temperament {
     pub merchant: f32,
     /// Likes staying around, resting and housing.
     pub homebody: f32,
+    /// Likes fishing.
+    pub fisher: f32,
+    /// Likes working recipes at a bench (the crafting and guild-work goals).
+    pub crafter: f32,
+    /// Likes going to sea.
+    pub sailor: f32,
+    /// Likes tending crops and livestock.
+    pub farmer: f32,
+    /// Likes company: guild life, deliveries, pairing up with other bots.
+    pub socialite: f32,
+}
+
+impl Default for Temperament {
+    fn default() -> Self {
+        Temperament::NEUTRAL
+    }
 }
 
 impl Temperament {
     /// All traits at the neutral 0.5.
     pub const NEUTRAL: Temperament = Temperament {
         quester: 0.5,
+        combat: 0.5,
         duelist: 0.5,
         trader: 0.5,
         merchant: 0.5,
         homebody: 0.5,
+        fisher: 0.5,
+        crafter: 0.5,
+        sailor: 0.5,
+        farmer: 0.5,
+        socialite: 0.5,
     };
 
-    /// A random temperament: every trait 0.1..0.6 and one dominant trait 0.8..1.0, rounded to
-    /// two decimals so the roster file stays readable.
+    /// The trait values as a mutable array (in the struct's field order).
+    const FIELDS: [&'static str; 11] = [
+        "quester",
+        "combat",
+        "duelist",
+        "trader",
+        "merchant",
+        "homebody",
+        "fisher",
+        "crafter",
+        "sailor",
+        "farmer",
+        "socialite",
+    ];
+
+    fn values(&self) -> [f32; 11] {
+        [
+            self.quester,
+            self.combat,
+            self.duelist,
+            self.trader,
+            self.merchant,
+            self.homebody,
+            self.fisher,
+            self.crafter,
+            self.sailor,
+            self.farmer,
+            self.socialite,
+        ]
+    }
+
+    fn from_values(v: [f32; 11]) -> Temperament {
+        Temperament {
+            quester: v[0],
+            combat: v[1],
+            duelist: v[2],
+            trader: v[3],
+            merchant: v[4],
+            homebody: v[5],
+            fisher: v[6],
+            crafter: v[7],
+            sailor: v[8],
+            farmer: v[9],
+            socialite: v[10],
+        }
+    }
+
+    /// A random temperament: every trait 0.1..0.6, one dominant trait 0.8..1.0 and (a bot in
+    /// three) a second strong trait 0.7..0.9, rounded to two decimals so the roster file stays
+    /// readable. A realistic crowd: most bots lean one way, nobody is flat.
     pub fn random(rng: &mut fastrand::Rng) -> Temperament {
-        let mut v = [0.0f32; 5];
+        let mut v = [0.0f32; 11];
         for x in &mut v {
             *x = 0.1 + rng.f32() * 0.5;
         }
-        v[rng.usize(..5)] = 0.8 + rng.f32() * 0.2;
-        let r = |x: f32| (x * 100.0).round() / 100.0;
-        Temperament {
-            quester: r(v[0]),
-            duelist: r(v[1]),
-            trader: r(v[2]),
-            merchant: r(v[3]),
-            homebody: r(v[4]),
+        let first = rng.usize(..11);
+        v[first] = 0.8 + rng.f32() * 0.2;
+        let second = rng.usize(..11);
+        if second != first && rng.f32() < 0.33 {
+            v[second] = 0.7 + rng.f32() * 0.2;
         }
+        let r = |x: f32| (x * 100.0).round() / 100.0;
+        Temperament::from_values(v.map(r))
+    }
+
+    /// The temperament of bot `id` when the roster has none (or an old one): [`Temperament::random`]
+    /// seeded by the id, so the same bot always gets the same traits across restarts.
+    pub fn derived(id: u32) -> Temperament {
+        let mut rng = fastrand::Rng::with_seed(0x9e37_79b9_7f4a_7c15 ^ u64::from(id));
+        Temperament::random(&mut rng)
     }
 
     /// The temperament pulled towards neutral: `spread` 1 keeps it, 0 makes it neutral.
     pub fn with_spread(self, spread: f32) -> Temperament {
         let s = spread.clamp(0.0, 1.0);
         let f = |x: f32| (0.5 + (x - 0.5) * s).clamp(0.05, 1.0);
-        Temperament {
-            quester: f(self.quester),
-            duelist: f(self.duelist),
-            trader: f(self.trader),
-            merchant: f(self.merchant),
-            homebody: f(self.homebody),
-        }
+        Temperament::from_values(self.values().map(f))
     }
 
     /// The most pronounced trait, for display.
     pub fn dominant(&self) -> &'static str {
-        let t = [
-            (self.quester, "quester"),
-            (self.duelist, "duelist"),
-            (self.trader, "trader"),
-            (self.merchant, "merchant"),
-            (self.homebody, "homebody"),
-        ];
-        t.iter()
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .map_or("balanced", |x| x.1)
+        let v = self.values();
+        let mut best = 0;
+        for i in 1..v.len() {
+            if v[i] > v[best] {
+                best = i;
+            }
+        }
+        Self::FIELDS[best]
     }
 }
 
@@ -415,16 +490,18 @@ impl Roster {
         Roster::from_json(&text).with_context(|| format!("parsing {}", path.display()))
     }
 
-    /// Parses the JSON text of a roster file.
+    /// Parses the JSON text of a roster file. A version 1 file (the five-trait temperament) is
+    /// migrated: every bot gets its full trait set regenerated from its id
+    /// ([`Temperament::derived`], deterministic, so the same bot keeps the same personality).
     pub fn from_json(text: &str) -> anyhow::Result<Roster> {
         let file: RosterFile = serde_json::from_str(text)?;
         ensure!(
-            file.version == ROSTER_VERSION,
-            "roster version {} is not supported (expected {ROSTER_VERSION})",
+            file.version <= ROSTER_VERSION,
+            "roster version {} is not supported (expected <= {ROSTER_VERSION})",
             file.version
         );
         let mut roster = Roster::new();
-        for e in file.bots {
+        for mut e in file.bots {
             ensure!(e.id != 0, "roster entry {:?} has id 0", e.char_name);
             ensure!(
                 roster.entries.iter().all(|o| o.id != e.id),
@@ -436,6 +513,9 @@ impl Roster {
                 "roster character name {:?} appears twice",
                 e.char_name
             );
+            if file.version < 2 {
+                e.temperament = Temperament::derived(e.id);
+            }
             roster.entries.push(e);
         }
         roster.entries.sort_by_key(|e| e.id);
@@ -844,6 +924,59 @@ mod tests {
     }
 
     #[test]
+    fn a_v1_roster_migrates_to_the_full_trait_set() {
+        let old = r#"{"version":1,"bots":[{"id":7,"account":"pb7","char_name":"Old","race":1,
+            "gender":1,"archetype":"Darkrunner","temperament":{"quester":0.5,"duelist":0.5,
+            "trader":0.5,"merchant":0.5,"homebody":0.5}}]}"#;
+        let r = Roster::from_json(old).unwrap();
+        let e = r.get(7).unwrap();
+        // the five old numbers are gone: the bot gets the derived trait set, the same every load
+        let derived = Temperament::derived(7);
+        assert_eq!(e.temperament, derived);
+        assert_ne!(derived, Temperament::derived(8));
+        // the file is written back as a version 2 one and keeps the personality
+        let text = r.to_json();
+        assert!(text.contains("\"version\": 2"), "{text}");
+        assert_eq!(
+            Roster::from_json(&text)
+                .unwrap()
+                .get(7)
+                .unwrap()
+                .temperament,
+            derived
+        );
+    }
+
+    #[test]
+    fn the_trait_profiles_of_a_new_roster_vary() {
+        // a realistic spread: many different dominant traits across the bots and no single one
+        // owning more than a sixth of them (the dominant trait is drawn uniformly)
+        let arch = Archetypes::builtin().unwrap();
+        let any = |_: u8, _: u8| true;
+        let mut roster = Roster::new();
+        let mut rng = fastrand::Rng::with_seed(5);
+        roster
+            .ensure(60, &spec(&arch, &[1], &any), &mut rng)
+            .unwrap();
+        let mut dominant = [0usize; 11];
+        for e in roster.entries() {
+            let (i, _) = e
+                .temperament
+                .values()
+                .into_iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+            dominant[i] += 1;
+        }
+        assert!(
+            dominant.iter().filter(|c| **c > 0).count() >= 5,
+            "{dominant:?}"
+        );
+        assert!(*dominant.iter().max().unwrap() * 6 <= 60, "{dominant:?}");
+    }
+
+    #[test]
     fn profiles_are_stored_for_new_bots_and_derived_for_old_entries() {
         let arch = Archetypes::builtin().unwrap();
         let any = |_: u8, _: u8| true;
@@ -1146,12 +1279,10 @@ mod tests {
         let mut rng = fastrand::Rng::with_seed(11);
         for _ in 0..50 {
             let t = Temperament::random(&mut rng);
-            for v in [t.quester, t.duelist, t.trader, t.merchant, t.homebody] {
+            for v in t.values() {
                 assert!((0.1..=1.0).contains(&v), "{v}");
             }
-            assert!([t.quester, t.duelist, t.trader, t.merchant, t.homebody]
-                .iter()
-                .any(|v| *v >= 0.8));
+            assert!(t.values().into_iter().any(|v| v >= 0.8));
             assert_eq!(t.with_spread(0.0), Temperament::NEUTRAL);
             assert!((t.with_spread(1.0).quester - t.quester.clamp(0.05, 1.0)).abs() < 1e-6);
         }

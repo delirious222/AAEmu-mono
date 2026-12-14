@@ -220,27 +220,33 @@ impl BotsCfg {
     }
 }
 
-/// `[behavior]`: relative weights of the goals. A weight of 0 switches a goal off. Each bot also
-/// has a persona (temperament) that scales the weights; `persona_spread` says how strongly.
+/// `[behavior]`: how the bots pick their goals. The per-bot personality traits in the roster
+/// ([`crate::roster::Temperament`]) are the source of truth for what a bot likes; the config
+/// keeps only the global intensity (`goal_drive`) and the persona spread. The old per-goal
+/// weights (`quest`, `grind`, ...) are still accepted in old config files but ignored.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BehaviorCfg {
-    /// Do quests.
+    /// Accepted in old config files but ignored: what a bot likes comes from its roster traits.
     pub quest: f32,
-    /// Kill monsters.
+    /// Accepted in old config files but ignored.
     pub grind: f32,
-    /// Duel another bot.
+    /// Accepted in old config files but ignored.
     pub duel: f32,
-    /// Trade with another bot.
+    /// Accepted in old config files but ignored.
     pub trade: f32,
-    /// Craft, carry and sell trade packs.
+    /// Accepted in old config files but ignored.
     pub trade_run: f32,
-    /// Build a house.
+    /// Accepted in old config files but ignored.
     pub housing: f32,
-    /// Stand and recover.
+    /// Accepted in old config files but ignored.
     pub rest: f32,
-    /// Walk around.
+    /// Accepted in old config files but ignored.
     pub wander: f32,
+    /// Global intensity of the personality-driven goal choice: a multiplier on every goal weight
+    /// the traits produce. 1 = as the traits say, 0 = no self-chosen goals (a bot then only runs
+    /// its duties, orders and the rest/wander fillers), 2 = twice as eager.
+    pub goal_drive: f32,
     /// 0 gives every bot the same temperament, 1 the full spread of the roster.
     pub persona_spread: f32,
     /// How strongly a bot's needs and mood lean its goal choice (see `bot::central`): a frustrated
@@ -310,6 +316,7 @@ impl Default for BehaviorCfg {
             housing: 0.2,
             rest: 0.4,
             wander: 0.5,
+            goal_drive: 1.0,
             persona_spread: 0.6,
             needs_drive: 1.0,
             potions: true,
@@ -1656,6 +1663,10 @@ impl Config {
             );
         }
         ensure!(
+            w.goal_drive.is_finite() && (0.0..=2.0).contains(&w.goal_drive),
+            "behavior.goal_drive must be in 0..=2"
+        );
+        ensure!(
             w.persona_spread.is_finite() && (0.0..=1.0).contains(&w.persona_spread),
             "behavior.persona_spread must be in 0..=1"
         );
@@ -2228,6 +2239,8 @@ mod tests {
         assert!(Config::parse("[server]\naccount_prefix = \"\"\n").is_err());
         assert!(Config::parse("[behavior]\ngrind = -1\n").is_err());
         assert!(Config::parse("[behavior]\npersona_spread = 2\n").is_err());
+        assert!(Config::parse("[behavior]\ngoal_drive = 2.5\n").is_err());
+        assert!(Config::parse("[behavior]\ngoal_drive = 0\n").is_ok());
         assert!(Config::parse("[behavior]\nneeds_drive = 1.5\n").is_err());
         assert!(Config::parse("[behavior]\nneeds_drive = 0\n").is_ok());
         assert!(Config::parse("[bots]\ncount = 999999\n").is_err());
