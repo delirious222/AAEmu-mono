@@ -80,10 +80,26 @@ impl Llm {
     /// Builds the client from the config and the key in the environment variable named by
     /// `api_key_env`. Returns `None` (and says why at info level, never printing the key) when
     /// the add-on is disabled, the variable is missing or empty, or the config is unusable.
+    /// Local mode (`llm.local_gguf` set) needs no key: the local server is keyless and
+    /// loopback-only, and it wins over the remote endpoint.
     pub fn from_config(cfg: &LlmConfig) -> Option<Arc<Llm>> {
         if !cfg.enabled {
             tracing::info!("LLM add-on disabled in the config");
             return None;
+        }
+        if cfg.is_local() {
+            tracing::info!(
+                "LLM add-on on: the local model {} (the remote endpoint {} is ignored)",
+                cfg.local_gguf.trim(),
+                url_host(&cfg.base_url)
+            );
+            return match Self::try_build(cfg, String::new()) {
+                Ok(llm) => Some(Arc::new(llm)),
+                Err(e) => {
+                    tracing::warn!("LLM add-on off: cannot build the HTTP client: {e}");
+                    None
+                }
+            };
         }
         let var = cfg.api_key_env.trim();
         if var.is_empty() {
@@ -108,18 +124,25 @@ impl Llm {
         match Self::try_build(cfg, key) {
             Ok(llm) => {
                 // (the host only: the URL may carry a user name, a password or a key in its path)
-                tracing::info!(
-                    "LLM add-on on: model {} at {} ({} req/min, {} tokens/day)",
-                    llm.model,
-                    url_host(&cfg.base_url),
-                    cfg.max_requests_per_minute,
-                    cfg.daily_token_budget
-                );
-                if is_plain_http_remote(&cfg.base_url) {
-                    tracing::warn!(
-                        "llm.base_url uses plain http:// to {}: the API key and every chat line travel unencrypted; use https://",
-                        url_host(&cfg.base_url)
+                if cfg.is_local() {
+                    tracing::info!(
+                        "LLM add-on on: the local model {} (no API key needed)",
+                        cfg.local_gguf.trim()
                     );
+                } else {
+                    tracing::info!(
+                        "LLM add-on on: model {} at {} ({} req/min, {} tokens/day)",
+                        llm.model,
+                        url_host(&cfg.base_url),
+                        cfg.max_requests_per_minute,
+                        cfg.daily_token_budget
+                    );
+                    if is_plain_http_remote(&cfg.base_url) {
+                        tracing::warn!(
+                    "llm.base_url uses plain http:// to {}: the API key and every chat line travel unencrypted; use https://",
+                    url_host(&cfg.base_url)
+                );
+                    }
                 }
                 Some(Arc::new(llm))
             }
@@ -347,7 +370,16 @@ impl Llm {
     }
 
     async fn send(&self, req: &ChatRequest) -> Result<ChatReply, LlmError> {
-        let system = system_text(req);
+        // the VRAM monitor's budget (`0` = uncapped, the remote-endpoint default): the system
+        // text and every message are cut to it, oldest history first, before anything is sent.
+        // The JSON-mode requests (choose, decide) are exempt: a cut-open JSON contract costs
+        // more than the tokens it saves, and the bot side caps their situation itself.
+        let cap = if req.json {
+            0
+        } else {
+            crate::botctx::prompt_budget()
+        };
+        let system = cap_chars(&system_text(req), cap);
         let mut messages = Vec::with_capacity(req.messages.len() + 1);
         if !system.trim().is_empty() {
             messages.push(ApiMessage {
@@ -355,10 +387,34 @@ impl Llm {
                 content: &system,
             });
         }
-        for m in &req.messages {
+        // (when the budget bites, the oldest messages drop whole instead of every line being
+        // cut: a cut-open history line is worse than a shorter one)
+        let kept: Vec<&crate::types::Msg> = if cap > 0 {
+            let mut size = system.chars().count();
+            let mut first = req.messages.len();
+            for (i, m) in req.messages.iter().enumerate().rev() {
+                let n = m.content.chars().count();
+                if size + n > cap {
+                    first = i + 1;
+                    break;
+                }
+                size += n;
+                first = i;
+            }
+            if first >= req.messages.len() {
+                // the newest line alone is over: cut it rather than send nothing
+                req.messages.last().map(|m| vec![m]).unwrap_or_default()
+            } else {
+                req.messages[first..].iter().collect()
+            }
+        } else {
+            req.messages.iter().collect()
+        };
+        let contents: Vec<String> = kept.iter().map(|m| cap_chars(&m.content, cap)).collect();
+        for (m, content) in kept.iter().zip(&contents) {
             messages.push(ApiMessage {
                 role: m.role.as_str(),
-                content: &m.content,
+                content,
             });
         }
         let prompt_chars: usize = messages.iter().map(|m| m.content.chars().count()).sum();
@@ -378,15 +434,17 @@ impl Llm {
             }),
         };
 
-        let mut response = self
+        let mut post = self
             .client
             .post(&self.url)
-            .bearer_auth(&self.key)
             .timeout(self.timeout)
-            .json(&body)
-            .send()
-            .await
-            .map_err(map_transport)?;
+            .json(&body);
+        // the local server runs keyless: no Authorization header at all (an empty Bearer is a
+        // 401 on some servers, not a no-op)
+        if !self.key.is_empty() {
+            post = post.bearer_auth(&self.key);
+        }
+        let mut response = post.send().await.map_err(map_transport)?;
         let status = response.status();
         if status.as_u16() == 429 {
             let pause = retry_after(response.headers()).unwrap_or(DEFAULT_COOLDOWN);
@@ -549,6 +607,14 @@ struct ApiRequest<'a> {
 struct ApiMessage<'a> {
     role: &'static str,
     content: &'a str,
+}
+
+/// `text` in at most `cap` characters (`0` = as it is, returned owned).
+fn cap_chars(text: &str, cap: usize) -> String {
+    if cap == 0 {
+        return text.to_string();
+    }
+    text.chars().take(cap).collect()
 }
 
 #[derive(Serialize)]

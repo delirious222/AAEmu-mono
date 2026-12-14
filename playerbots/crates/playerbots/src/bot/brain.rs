@@ -435,7 +435,8 @@ impl Brain {
     /// One brain tick.
     pub fn tick(&mut self, ctx: &mut Ctx<'_>) {
         let interval = ctx.cfg.llm.director_interval_secs;
-        self.chat(&mut *ctx.rng, interval).social.tick(ctx);
+        let goal = self.goal_name();
+        self.chat(&mut *ctx.rng, interval).social.tick(ctx, goal);
         if ctx.state.me.dead {
             let base = (ctx.cfg.bots.move_speed, ctx.cfg.bots.walk_speed);
             super::mount::on_gone(ctx.state, ctx.motion, ctx.out, base);
@@ -1339,6 +1340,12 @@ impl Brain {
             });
         }
         let system = director::system_prompt(&facts);
+        // under VRAM pressure the monitor shortens the prompts: the situation gives way before
+        // the plan contract does (the local server caps the chat text, not the JSON requests)
+        let cap = pb_llm::prompt_budget();
+        if cap > 0 && situation.chars().count() > cap {
+            situation = situation.chars().take(cap).collect();
+        }
         let steps = ctx.cfg.llm.plan_steps();
         self.director(&mut *ctx.rng, interval).ask(AskRequest {
             now_ms: now,

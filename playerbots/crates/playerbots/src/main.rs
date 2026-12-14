@@ -329,7 +329,22 @@ async fn run(
     let saver = roster.spawn_saver(playerbots::roster::SAVE_INTERVAL);
 
     let (sup_tx, sup_rx) = tokio::sync::mpsc::channel::<SupCmd>(16);
-    let llm = pb_llm::Llm::from_config(&cfg.llm);
+    // The local LLM (llm.local_gguf set): its server starts with us — one process for the
+    // owner — and dies with us (the handle kills the child on drop). A failure never stops the
+    // bots: they keep their canned lines and their own scoring.
+    let mut llm_cfg = cfg.llm.clone();
+    let local_llm = match pb_llm::local::ensure(&cfg.llm).await {
+        Ok(Some(handle)) => {
+            llm_cfg.base_url = handle.base_url();
+            Some(Arc::new(handle))
+        }
+        Ok(None) => None,
+        Err(e) => {
+            tracing::warn!("the local LLM did not start; the bots run without it: {e:#}");
+            None
+        }
+    };
+    let llm = pb_llm::Llm::from_config(&llm_cfg);
     let issues = Arc::new(Issues::open(&cfg.issues, &cfg.bots.roster));
     let journal_path = cfg.bots.journal_path();
     let journal = Arc::new(playerbots::journal::JournalBook::load(&journal_path)?);
@@ -357,6 +372,14 @@ async fn run(
     let issue_tasks = hub.start_issues();
 
     let cancel = CancellationToken::new();
+    if let Some(handle) = &local_llm {
+        // the VRAM watchdog: the owner's game client has priority over the model's memory
+        tokio::spawn(pb_llm::local::monitor(
+            Arc::clone(handle),
+            cfg.llm.clone(),
+            cancel.clone(),
+        ));
+    }
     let (coord_handle, coordinator) = coordinator::channel(hub.clone() as Arc<dyn Dispatch>);
     // (without sites the coordinator never answers a wish for a dungeon)
     let coordinator = if cfg.behavior.dungeons {

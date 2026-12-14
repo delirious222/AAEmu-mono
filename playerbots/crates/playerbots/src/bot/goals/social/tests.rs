@@ -158,8 +158,10 @@ impl Env {
                 race: "Nuian",
                 class: "Darkrunner",
                 dominant: self.dominant,
+                temper: &crate::roster::Temperament::NEUTRAL,
                 zone: self.zone,
             },
+            llm_context: None,
             auction_quote: self.auction_quote,
             rng: &mut self.rng,
         };

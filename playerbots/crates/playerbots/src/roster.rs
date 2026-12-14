@@ -85,8 +85,8 @@ impl Temperament {
         socialite: 0.5,
     };
 
-    /// The trait values as a mutable array (in the struct's field order).
-    const FIELDS: [&'static str; 11] = [
+    /// The trait names in the field order used by [`values`](Self::values).
+    pub const FIELDS: [&'static str; 11] = [
         "quester",
         "combat",
         "duelist",
@@ -100,7 +100,8 @@ impl Temperament {
         "socialite",
     ];
 
-    fn values(&self) -> [f32; 11] {
+    /// The trait values in [`FIELDS`](Self::FIELDS) order.
+    pub fn values(&self) -> [f32; 11] {
         [
             self.quester,
             self.combat,

@@ -15,12 +15,14 @@
 //! - Model-written chat goes through [`persona::sanitize_reply`] before it is sent; that filter
 //!   guarantees a reply never starts with `/` (the server would run it as a GM command).
 
+pub mod botctx;
 mod choose;
 mod client;
 mod config;
 mod decide;
 mod error;
 mod limit;
+pub mod local;
 pub mod persona;
 mod types;
 
@@ -29,8 +31,13 @@ mod mock;
 #[cfg(test)]
 mod tests;
 
+pub use botctx::{
+    activity_budget, prompt_budget, set_prompt_budget, BotContext, BUDGET_MINIMAL, BUDGET_RICH,
+    BUDGET_TIGHT,
+};
 pub use client::Llm;
 pub use config::LlmConfig;
 pub use error::LlmError;
+pub use local::LocalHandle;
 pub use persona::{sanitize_reply, system_prompt, Persona};
 pub use types::{ChatReply, ChatRequest, Choice, Decision, LlmUsage, Msg, Role};
