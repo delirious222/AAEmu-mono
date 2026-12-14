@@ -58,6 +58,11 @@ const SPECIALTY_INTEREST: f32 = 0.05;
 #[derive(Debug, Default)]
 pub struct Economy {
     crafts: IdMap<Craft>,
+    /// Product item -> the craft that makes it (the first `craft_products` row).
+    product_of: FxHashMap<u32, u32>,
+    /// Item -> the merchant NPC templates (with the merchant role and a spawn) that sell it for
+    /// copper, sorted. From `merchants` and `merchant_goods`, like the server's shop loader.
+    shop: FxHashMap<u32, Box<[u32]>>,
     /// Pack crafts by bench doodad template.
     pack_at: FxHashMap<u32, Box<[u32]>>,
     /// Specialty NPC templates by pack item.
@@ -74,11 +79,15 @@ pub struct Economy {
 impl Economy {
     /// Loads `crafts`, `craft_products`, `craft_materials`, `specialty_bundle_items` and
     /// `specialty_npcs`. `bench_pairs` are `(doodad template, craft)` pairs from the doodad loader.
+    /// `npcs` and `has_spawn` decide which merchants count: an NPC template with the merchant
+    /// role and at least one spawn (the bots cannot buy from a merchant that is never placed).
     pub fn load(
         conn: &Connection,
         texts: &Texts,
         skills: &Skills,
         bench_pairs: &[(u32, u32)],
+        npcs: &IdMap<crate::npc::NpcTemplate>,
+        has_spawn: &dyn Fn(u32) -> bool,
     ) -> Result<Economy> {
         let mut head: Vec<(u32, Box<str>, u32, u32, u32)> = Vec::new();
         each_row(
@@ -230,7 +239,27 @@ impl Economy {
         eco.bundle_prices = bundle_prices;
         eco.npc_bundle = npc_bundle;
         eco.zone_pairs = zone_pairs;
+        eco.shop = load_shop(conn, npcs, has_spawn)?;
+        eco.product_of = eco
+            .crafts
+            .values()
+            .iter()
+            .map(|c| (c.product.0, c.id))
+            .collect();
         Ok(eco)
+    }
+
+    /// The recipe that produces `item` (the first `craft_products` row wins), if any.
+    pub fn craft_for_product(&self, item: u32) -> Option<&Craft> {
+        self.product_of
+            .get(&item)
+            .and_then(|id| self.crafts.get(*id))
+    }
+
+    /// The merchant NPC templates that sell `item` for copper (sorted; empty when none does or
+    /// the data has no shop tables).
+    pub fn sellers_of(&self, item: u32) -> &[u32] {
+        self.shop.get(&item).map_or(&[], |v| &v[..])
     }
 
     fn from_parts(crafts: IdMap<Craft>, buyers: FxHashMap<u32, Box<[u32]>>) -> Economy {
@@ -347,10 +376,72 @@ impl Economy {
             + crafts
             + idx(&self.pack_at)
             + idx(&self.buyers)
+            + idx(&self.shop)
             + self.bundle_prices.capacity() * 12
             + self.npc_bundle.capacity() * 16
             + self.zone_pairs.capacity() * 16
     }
+}
+
+/// The items merchants sell for copper, by the NPC templates that have the merchant role and a
+/// spawn (`merchants` + `merchant_goods` + `items.price`, like the server's shop loader; a
+/// database without the shop tables — a test fixture — yields an empty map).
+fn load_shop(
+    conn: &Connection,
+    npcs: &IdMap<crate::npc::NpcTemplate>,
+    has_spawn: &dyn Fn(u32) -> bool,
+) -> Result<FxHashMap<u32, Box<[u32]>>> {
+    for t in ["merchants", "merchant_goods"] {
+        if !crate::sql::table_exists(conn, t)? {
+            return Ok(FxHashMap::default());
+        }
+    }
+    let mut pack_of_npc: FxHashMap<u32, u32> = FxHashMap::default();
+    each_row(
+        conn,
+        "SELECT npc_id, merchant_pack_id FROM merchants",
+        |r| {
+            pack_of_npc.insert(r.u32(0), r.u32(1));
+        },
+    )?;
+    let mut npcs_of_pack: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    for (&npc, &pack) in &pack_of_npc {
+        if npcs.get(npc).is_some_and(|n| n.is_merchant()) && has_spawn(npc) {
+            npcs_of_pack.entry(pack).or_default().push(npc);
+        }
+    }
+    // only rows the server sells for plain copper (no honor or vocation price)
+    let mut copper: FxHashMap<u32, bool> = FxHashMap::default();
+    each_row(
+        conn,
+        "SELECT id, price, honor_price, living_point_price FROM items",
+        |r| {
+            copper.insert(r.u32(0), r.int(1) > 0 && r.int(2) <= 0 && r.int(3) <= 0);
+        },
+    )?;
+    let mut shop: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+    each_row(
+        conn,
+        "SELECT merchant_pack_id, item_id FROM merchant_goods ORDER BY id",
+        |r| {
+            if !copper.get(&r.u32(1)).copied().unwrap_or(false) {
+                return;
+            }
+            if let Some(sellers) = npcs_of_pack.get(&r.u32(0)) {
+                shop.entry(r.u32(1))
+                    .or_default()
+                    .extend(sellers.iter().copied());
+            }
+        },
+    )?;
+    Ok(shop
+        .into_iter()
+        .map(|(item, mut npcs)| {
+            npcs.sort_unstable();
+            npcs.dedup();
+            (item, npcs.into_boxed_slice())
+        })
+        .collect())
 }
 
 /// `GetBasePriceForSpecialty`: `floor(profit * (ratio / 1000)) + refund`, in `f32` like the server.
@@ -390,6 +481,11 @@ mod tests {
         conn
     }
 
+    /// Merchant NPC templates for the shop tests (empty: the fixture has no spawn check).
+    fn npcs() -> IdMap<crate::npc::NpcTemplate> {
+        IdMap::build(Vec::new())
+    }
+
     fn skills() -> Skills {
         Skills::from_infos(vec![SkillInfo {
             id: 16766,
@@ -413,7 +509,8 @@ mod tests {
     #[test]
     fn packs_are_priced_like_the_servers_sale() {
         let conn = fixture();
-        let eco = Economy::load(&conn, &Texts::empty(), &skills(), &[]).unwrap();
+        let eco =
+            Economy::load(&conn, &Texts::empty(), &skills(), &[], &npcs(), &|_| false).unwrap();
         // NPC 14769 buys bundle 15: floor(12100 * 3.273) + 10000 = 49603, times 1.30 times 1.05
         assert_eq!(eco.pack_price_estimate(31855, 14769, 0), Some(67_708));
         // the buyer of bundle 16 pays profit 100 at ratio 1.0: 100 + 10000 refund
@@ -442,6 +539,8 @@ mod tests {
             &Texts::empty(),
             &skills(),
             &[(4233, 6226), (4300, 6226), (4300, 6227)],
+            &npcs(),
+            &|_| false,
         )
         .unwrap();
         let c = eco.craft(6226).unwrap();
@@ -475,5 +574,58 @@ mod tests {
         assert_eq!(eco.craft(6227).unwrap().product, (100, 3));
         assert!(eco.craft(6228).is_none());
         assert_eq!(eco.craft_count(), 2);
+        // the product index: the first craft_products row of an item wins
+        assert_eq!(eco.craft_for_product(31855).map(|c| c.id), Some(6226));
+        assert_eq!(eco.craft_for_product(100).map(|c| c.id), Some(6227));
+        assert!(eco.craft_for_product(999).is_none());
+    }
+
+    #[test]
+    fn merchants_sell_copper_goods_to_placed_npcs() {
+        // A standalone fixture: `load_shop` reads shop columns the craft fixture lacks.
+        let conn = Connection::open_in_memory().unwrap();
+        // A shop: NPC 20 (a merchant with a spawn) sells item 4747 and item 14627; NPC 21 (no
+        // spawn) sells 4747 too but must not count; item 100 has an honor price and is no good.
+        conn.execute_batch(
+            "CREATE TABLE items (id INT, refund INT, price INT, honor_price INT, living_point_price INT);
+             CREATE TABLE merchants (npc_id INT, merchant_pack_id INT);
+             CREATE TABLE merchant_goods (id INT, merchant_pack_id INT, item_id INT, grade_id INT);
+             INSERT INTO items VALUES (100, 0, 0, 10, 0), (4747, 0, 5, 0, 0), (14627, 0, 5, 0, 0);
+             INSERT INTO merchants VALUES (20, 1), (21, 1);
+             INSERT INTO merchant_goods VALUES (1, 1, 4747, 0), (2, 1, 14627, 0), (3, 1, 100, 0);
+             CREATE TABLE crafts (id INT, title TEXT, skill_id INT, req_doodad_id INT, actability_limit INT);
+             CREATE TABLE unit_reqs (id INT, owner_id INT, owner_type TEXT, kind_id INT, value1 INT, value2 INT);
+             CREATE TABLE skills (id INT, actability_group_id INT);
+             CREATE TABLE specialties (id INT, row_zone_group_id INT, col_zone_group_id INT, ratio INT, profit INT);
+             CREATE TABLE craft_products (id INT, craft_id INT, item_id INT, amount INT);
+             CREATE TABLE craft_materials (id INT, craft_id INT, item_id INT, amount INT);
+             CREATE TABLE specialty_bundle_items (id INT, item_id INT, specialty_bundle_id INT, profit INT, ratio INT);
+             CREATE TABLE specialty_npcs (id INT, name TEXT, npc_id INT, specialty_bundle_id INT);",
+        )
+        .unwrap();
+        let merchant = |id: u32, name: &str| crate::npc::NpcTemplate {
+            id,
+            name: name.into(),
+            level: 10,
+            faction_id: 0,
+            kind: 1,
+            grade: 1,
+            aggressive: false,
+            roles: crate::npc::NpcRoles::MERCHANT,
+            is_quest_giver: false,
+        };
+        let npcs = IdMap::build(vec![
+            (20, merchant(20, "merchant")),
+            (21, merchant(21, "unplaced")),
+        ]);
+        let eco =
+            Economy::load(&conn, &Texts::empty(), &skills(), &[], &npcs, &|n| n == 20).unwrap();
+        assert_eq!(eco.sellers_of(4747), &[20]);
+        assert_eq!(eco.sellers_of(14627), &[20]);
+        assert!(
+            eco.sellers_of(100).is_empty(),
+            "an honor-priced good is not for copper"
+        );
+        assert!(eco.sellers_of(999).is_empty());
     }
 }

@@ -3,27 +3,27 @@
 //! # Flow
 //!
 //! ```text
-//!  Init ─ owns a house? ─► Build (unfinished, GM) ─► Home (walk there, stay a while)
+//!  Init ─ owns a house? ─► Build (unfinished) ─► Home (walk there, stay a while)
 //!    └──► Plan ─► Spots ─► Travel ─► Quote ─► Provision ─► Create ─► Wait ─► Built ─► Build ─► Done
 //!                  ▲                                          │ refused (area, overlap, ...)
 //!                  └──────────────── next spot / next area ◄──┘
 //! ```
 //!
-//! * **Plan** picks a design (the design item already in the bag, else with `bots.gm_bootstrap`
-//!   the Scarecrow Garden, then the cottage) and ranks the housing areas that allow its category
-//!   by distance from the bot ([`spots::rank_areas`]).
+//! * **Plan** picks a design (a design item already in the bag; GM commands are banned, so no
+//!   design is ever minted) and ranks the housing areas that allow its category by distance from
+//!   the bot ([`spots::rank_areas`]).
 //! * **Spots** samples candidate positions inside an area ([`spots::sample_spots`], which repeats
 //!   the server's footprint rule), away from the NPCs and doodads in view.
-//! * **Quote** sends `CSConstructHouseTax` and waits for `SCConstructHouseTax`; **Provision** gives
-//!   the bot the design item and the tax certificates (one per 10 000 copper of the quoted total,
-//!   rounded up, plus a margin) with `/item add self`; **Create** sends `CSCreateHouse`.
+//! * **Quote** sends `CSConstructHouseTax` and waits for `SCConstructHouseTax`; **Provision**
+//!   checks the design item and the tax certificates (one per 10 000 copper of the quoted total,
+//!   rounded up); **Create** sends `CSCreateHouse`.
 //! * A refusal (`SCErrorMsg` with a housing code) marks the spot bad and tries the next one, then
 //!   the next area, up to [`MAX_TRIES`] spots.
 //! * **Build** uses the authored skill on supported one-action designs with the materials in hand.
-//!   With GM bootstrap it uses `/build <n>` until the house is finished.
 //!
-//! Without `gm_bootstrap`, placing a house requires a design item and tax certificates in the bag.
-//! A bot that owns a house finishes supported construction when it has the materials, or goes home.
+//! Placing a house requires a design item and tax certificates in the bag (bought, traded for or
+//! looted — never GM-made); a bot that owns a house finishes supported construction when it has
+//! the materials, or goes home.
 
 mod log;
 pub mod spots;
@@ -50,10 +50,6 @@ pub const TAX_CERTIFICATE: u32 = 31_891;
 const BOUND_TAX_CERTIFICATE: u32 = 31_892;
 /// Copper one tax certificate pays.
 const CERTIFICATE_COPPER: i64 = 10_000;
-/// Certificates minted beyond the quote.
-const CERT_MARGIN: i64 = 2;
-/// The designs a bot builds first (Scarecrow Garden, then the Nuian cottage).
-pub const PREFERRED: [u32; 2] = [267, 172];
 /// Spots the server may refuse before the goal gives up.
 pub const MAX_TRIES: u8 = 8;
 /// Housing areas looked at per plan.
@@ -64,12 +60,8 @@ const MAX_WALK_M: f32 = 450.0;
 const TOTAL_MS: u64 = 15 * 60_000;
 /// The server answers `CSConstructHouseTax` and `CSCreateHouse` within this.
 const ANSWER_MS: u64 = 8_000;
-/// Items created with `/item add` show in the bag within this.
-const MINT_WAIT_MS: u64 = 7_000;
 /// The finishing of the house takes at most this long.
 const BUILD_MAX_MS: u64 = 150_000;
-/// Pause between two `/build` commands.
-const BUILD_EVERY_MS: u64 = 2_200;
 /// Largest slope (metres across the footprint) a candidate may have.
 const MAX_SLOPE_M: f32 = 4.0;
 /// Stay at home this long (min, max in ms).
@@ -176,36 +168,19 @@ pub fn garden_radius(d: &HousingDesign) -> f32 {
     }
 }
 
-/// The design to build: a design item already in the bag first (standard designs before special
-/// ones), else, with GM help, the first of [`PREFERRED`] (the cottage first when `cottage_first`:
-/// every third bot builds one, so the map shows more than gardens), else the cheapest standard
+/// The design to build: a design item already in the bag (standard designs before special ones).
+/// GM commands are banned, so no design is ever minted: without an item in the bag there is no
 /// design.
 pub fn pick_design<'a>(
     designs: &'a [HousingDesign],
     bag: &FxHashMap<u16, Item>,
-    gm: bool,
-    cottage_first: bool,
 ) -> Option<&'a HousingDesign> {
     let held = |d: &&HousingDesign| bag.values().any(|i| i.template == d.item && i.count > 0);
-    if let Some(d) = designs
+    designs
         .iter()
         .filter(held)
         .find(|d| d.standard)
         .or_else(|| designs.iter().find(held))
-    {
-        return Some(d);
-    }
-    if !gm {
-        return None;
-    }
-    let mut order = PREFERRED;
-    if cottage_first {
-        order.reverse();
-    }
-    order
-        .iter()
-        .find_map(|id| designs.iter().find(|d| d.design == *id))
-        .or_else(|| designs.iter().find(|d| d.standard))
 }
 
 /// Tax certificates a quote of `total` copper needs (the server rounds up).
@@ -262,8 +237,6 @@ struct Plan {
     /// Bot clock of the last request to the server.
     sent_ms: u64,
     /// Bot clock of the last `/item add`.
-    mint_ms: u64,
-    mint_tries: u8,
     quote_tries: u8,
     pay_retries: u8,
     /// Number of houses the bot owned when `CSCreateHouse` went out.
@@ -280,7 +253,6 @@ pub struct Housing {
     plan: Option<Box<Plan>>,
     /// Transport id of the house being finished or visited.
     tl: u16,
-    build_n: u32,
     build_ms: u64,
     build_left: i32,
     build_started_ms: u64,
@@ -369,7 +341,7 @@ impl Housing {
     fn init(&mut self, ctx: &mut Ctx<'_>) -> GoalStatus {
         if let Some(h) = ctx.state.houses.first().copied() {
             self.tl = h.tl;
-            if h.build_left > 0 && (ctx.gm_allowed() || supplied_build_action(ctx, h).is_some()) {
+            if h.build_left > 0 && supplied_build_action(ctx, h).is_some() {
                 ctx.log.say(format!(
                     "housing: finishing the house ({} steps left)",
                     h.build_left
@@ -385,20 +357,10 @@ impl Housing {
     }
 
     fn plan(&mut self, ctx: &mut Ctx<'_>) -> GoalStatus {
-        let gm = ctx.gm_allowed();
-        let cottage_first = ctx.persona.id.is_multiple_of(3);
-        let Some(d) = pick_design(
-            ctx.world.housing_designs(),
-            &ctx.state.bag,
-            gm,
-            cottage_first,
-        ) else {
-            ctx.log.say(
-                "housing: needs bots.gm_bootstrap (or a design item and tax certificates in the bag)",
-            );
-            return GoalStatus::Failed(FailReason::Other(
-                "housing needs gm_bootstrap or a design item",
-            ));
+        let Some(d) = pick_design(ctx.world.housing_designs(), &ctx.state.bag) else {
+            ctx.log
+                .say("housing: needs a design item and tax certificates in the bag");
+            return GoalStatus::Failed(FailReason::Other("housing needs a design item"));
         };
         let cells = cells_for_radius(garden_radius(d));
         let me = ctx.pos();
@@ -440,8 +402,6 @@ impl Housing {
             spot: [0.0; 3],
             total: None,
             sent_ms: 0,
-            mint_ms: 0,
-            mint_tries: 0,
             quote_tries: 0,
             pay_retries: 0,
             houses_before: 0,
@@ -578,7 +538,6 @@ impl Housing {
 
     fn provision(&mut self, ctx: &mut Ctx<'_>) -> GoalStatus {
         let now = ctx.now_ms;
-        let gm = ctx.gm_allowed();
         let Some(plan) = self.plan.as_deref_mut() else {
             return GoalStatus::Failed(FailReason::Other("no plan"));
         };
@@ -592,36 +551,14 @@ impl Housing {
             plan.sent_ms = 0;
             return GoalStatus::Running;
         }
-        if !gm {
-            ctx.log.say(format!(
-                "housing: needs {need} tax certificates and the design item, has {have}",
-            ));
-            return GoalStatus::Failed(FailReason::Other(
-                "housing: missing design item or tax certificates",
-            ));
-        }
-        if plan.mint_ms != 0 && now.saturating_sub(plan.mint_ms) < MINT_WAIT_MS {
-            return GoalStatus::Running; // wait for the items to arrive
-        }
-        if plan.mint_tries >= 3 {
-            return GoalStatus::Failed(FailReason::Other(
-                "could not get the design or the tax certificates",
-            ));
-        }
-        plan.mint_tries += 1;
-        plan.mint_ms = now;
-        if !have_item {
-            ctx.gm(&format!("/item add self {} 1", plan.item));
-        }
-        if have < need {
-            let n = (need - have + CERT_MARGIN).clamp(1, 1000);
-            ctx.gm(&format!("/item add self {TAX_CERTIFICATE} {n}"));
-        }
+        // GM commands are banned: the design item and the certificates must be in the bag
+        // (bought, traded for or looted), so a missing one ends the goal.
         ctx.log.say(format!(
-            "housing: asked for the design item and {} tax certificates",
-            (need - have + CERT_MARGIN).max(0)
+            "housing: needs {need} tax certificates and the design item, has {have}",
         ));
-        GoalStatus::Running
+        GoalStatus::Failed(FailReason::Other(
+            "housing: missing design item or tax certificates",
+        ))
     }
 
     fn create(&mut self, ctx: &mut Ctx<'_>) -> GoalStatus {
@@ -673,8 +610,7 @@ impl Housing {
                     plan.name, h.id, h.pos[0], h.pos[1], h.pos[2]
                 ));
                 sync_marker(ctx);
-                if h.build_left > 0 && (ctx.gm_allowed() || supplied_build_action(ctx, h).is_some())
-                {
+                if h.build_left > 0 && supplied_build_action(ctx, h).is_some() {
                     self.enter_build(now, h.build_left);
                 } else {
                     self.phase = Phase::Linger;
@@ -708,8 +644,6 @@ impl Housing {
                 if plan.pay_retries > 2 {
                     return GoalStatus::Failed(FailReason::Other("the server refused the payment"));
                 }
-                plan.mint_ms = 0;
-                plan.mint_tries = 0;
                 plan.sent_ms = 0;
                 // a fresh quote on the same spot, then provide for it again
                 self.phase = Phase::Quote;
@@ -745,7 +679,6 @@ impl Housing {
         self.phase_ms = now;
         self.build_started_ms = now;
         self.build_left = left;
-        self.build_n = (left.max(1) as u32).min(20);
         self.build_ms = 0;
         self.moved = false;
     }
@@ -771,25 +704,7 @@ impl Housing {
         let Some(obj) = ctx.state.house_log.obj_of(self.tl) else {
             return GoalStatus::Running;
         };
-        if !ctx.gm_allowed() {
-            return self.build_with_skill(ctx, h, obj);
-        }
-        // (the GM build command works on the targeted house: `gm_build` targets it right
-        // before the command)
-        if self.build_ms != 0 && now.saturating_sub(self.build_ms) < BUILD_EVERY_MS {
-            return GoalStatus::Running;
-        }
-        // Did the last batch advance? If not, the batch was too big for the current step.
-        if self.build_ms != 0 && h.build_left >= self.build_left {
-            self.build_n = (self.build_n / 2).max(1);
-        } else if self.build_ms != 0 {
-            self.build_n = (self.build_n * 2).min(20);
-        }
-        self.build_left = h.build_left;
-        let n = self.build_n.min(h.build_left.max(1) as u32);
-        ctx.gm_build(obj, n);
-        self.build_ms = now;
-        GoalStatus::Running
+        self.build_with_skill(ctx, h, obj)
     }
 
     fn build_with_skill(&mut self, ctx: &mut Ctx<'_>, house: HouseBrief, obj: u32) -> GoalStatus {
@@ -906,16 +821,19 @@ fn flat(world: &aa_world::World, x: f32, y: f32, half: f32) -> bool {
         })
 }
 
-/// Why housing cannot succeed for this bot right now, `None` when it can be tried: a bot with a
-/// house can go home; one with `gm_bootstrap` gets the design and the certificates from the GM;
-/// any other needs a design item in the bag already.
+/// Why housing cannot succeed for this bot right now, `None` when it can be tried: `behavior`
+/// `build_house` off means no new houses (a bot with a house can still go home); otherwise a
+/// design item must be in the bag already (GM commands are banned).
 pub fn unavailable(ctx: &Ctx<'_>) -> Option<&'static str> {
-    if !ctx.state.houses.is_empty() || ctx.gm_allowed() {
+    if !ctx.state.houses.is_empty() {
         return None;
     }
-    pick_design(ctx.world.housing_designs(), &ctx.state.bag, false, false)
+    if !ctx.cfg.behavior.build_house {
+        return Some("[behavior] build_house is switched off");
+    }
+    pick_design(ctx.world.housing_designs(), &ctx.state.bag)
         .is_none()
-        .then_some("housing needs gm_bootstrap or a design item")
+        .then_some("housing needs a design item in the bag")
 }
 
 /// Keeps the hub's map marker in step with the bot's first house. Cheap; the brain calls it on
@@ -997,49 +915,23 @@ mod tests {
     #[test]
     fn the_design_follows_the_bag_then_the_preference() {
         let d = designs();
-        // nothing held, no GM: no design
-        assert_eq!(
-            pick_design(&d, &bag(&[]), false, false).map(|x| x.design),
-            None
-        );
-        // GM: the scarecrow garden first
-        assert_eq!(
-            pick_design(&d, &bag(&[]), true, false).map(|x| x.design),
-            Some(267)
-        );
-        // every third bot starts with the cottage
-        assert_eq!(
-            pick_design(&d, &bag(&[]), true, true).map(|x| x.design),
-            Some(172)
-        );
-        // a design item in the bag wins, GM or not
-        assert_eq!(
-            pick_design(&d, &bag(&[21166]), false, false).map(|x| x.design),
-            Some(172)
-        );
-        assert_eq!(
-            pick_design(&d, &bag(&[21166]), true, false).map(|x| x.design),
-            Some(172)
-        );
+        // nothing held: no design (GM commands are banned, none is ever minted)
+        assert_eq!(pick_design(&d, &bag(&[])).map(|x| x.design), None);
+        // a design item in the bag wins
+        assert_eq!(pick_design(&d, &bag(&[21166])).map(|x| x.design), Some(172));
         // a standard design is preferred over a special one
         assert_eq!(
-            pick_design(&d, &bag(&[50_000, 15596]), true, false).map(|x| x.design),
+            pick_design(&d, &bag(&[50_000, 15596])).map(|x| x.design),
             Some(267)
         );
         assert_eq!(
-            pick_design(&d, &bag(&[50_000]), false, false).map(|x| x.design),
+            pick_design(&d, &bag(&[50_000])).map(|x| x.design),
             Some(500)
         );
         // an empty stack does not count
         let mut b = bag(&[15596]);
         b.get_mut(&0).unwrap().count = 0;
-        assert_eq!(pick_design(&d, &b, false, false).map(|x| x.design), None);
-        // preferred designs missing: the cheapest standard one
-        let only = vec![design(9, 90, 1, 10, true)];
-        assert_eq!(
-            pick_design(&only, &bag(&[]), true, false).map(|x| x.design),
-            Some(9)
-        );
+        assert_eq!(pick_design(&d, &b).map(|x| x.design), None);
     }
 
     #[test]
@@ -1081,8 +973,6 @@ mod tests {
             spot,
             total: Some(150_000),
             sent_ms: 5_000,
-            mint_ms: 0,
-            mint_tries: 0,
             quote_tries: 1,
             pay_retries: 0,
             houses_before: 0,
@@ -1160,7 +1050,7 @@ mod tests {
             assert_eq!(st, GoalStatus::Running, "retry {n}");
             assert_eq!(g.phase, Phase::Quote);
             let p = g.plan.as_ref().unwrap();
-            assert_eq!((p.sent_ms, p.mint_tries), (0, 0));
+            assert_eq!(p.sent_ms, 0);
         }
         let st = g.on_refusal(Answer::Refused(481, Refusal::Payment), 7_000);
         assert!(matches!(st, GoalStatus::Failed(FailReason::Other(_))));

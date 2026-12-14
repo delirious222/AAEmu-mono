@@ -1,23 +1,26 @@
-//! GM access: the commands the bots may send and the SQL that grants them access level 100.
+//! GM access: the SQL that grants the bot accounts access level 100, and the command planning
+//! that used to gate the bots' GM lines.
 //!
-//! # Commands and who they hit
+//! # Commands (no bot sends them any more)
 //!
-//! Bots only use GM chat commands (`/move`, `/item add`, ...) when `bots.gm_bootstrap` is on, and
-//! the server only runs them for access level 100. Most of them do not act on the sender: the
-//! server resolves the victim of `/level`, `/labor`, `/gold` and `/move` with `GetTargetOrSelf`:
-//! first an online character whose *name* equals the first argument, then the sender's current
-//! *target* when that is a player, and only then the sender. A bot that dueled a real player still
-//! has that player as its target, so a bare `/move 1 2 3` could teleport a real player. Every GM
-//! line therefore goes through [`plan`], which
+//! GM commands are banned for bots (see `Ctx::gm` in `bot/ctx.rs`: it refuses every line), so
+//! nothing calls [`plan`] or [`plan_build`] on a live path any more — the planner is kept for the
+//! tests and as the reference of what *would* have been allowed, and to keep the shapes in one
+//! place should the policy ever be revisited. The reason it lived here is unchanged and worth
+//! keeping in mind: the server resolves the victim of `/level`, `/labor`, `/gold` and `/move`
+//! with `GetTargetOrSelf` — first an online character whose *name* equals the first argument,
+//! then the sender's current *target* when that is a player, and only then the sender. A bot that
+//! dueled a real player still has that player as its target, so a bare `/move 1 2 3` could
+//! teleport a real player. [`plan`] therefore
 //!
-//! * only lets the allowlisted commands through, in the shapes the goals use,
+//! * only lets the allowlisted commands through, in the shapes the goals used,
 //! * rewrites the target-or-self commands into their explicit form (`/level <own name> 36`;
 //!   `/item add self ...` and `/gold add self ...` are explicit already) and
 //! * asks the caller to clear the server-side target in front of the command
 //!   ([`Pre::ClearTarget`]), so even a failed name lookup ends on the bot itself.
 //!
-//! `/build` acts on the *targeted house*: it has its own entry point ([`plan_build`]) that makes
-//! the caller target the bot's house right before the command (`Ctx::gm_build`).
+//! `/build` acts on the *targeted house*: [`plan_build`] makes the caller target the bot's house
+//! right before the command.
 //!
 //! # Granting access
 //!

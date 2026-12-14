@@ -25,6 +25,7 @@
 
 pub mod auction;
 pub mod companion;
+pub mod crafting;
 pub mod delivery;
 pub mod duel;
 pub mod dungeon;
@@ -47,6 +48,7 @@ pub mod siege;
 pub mod social;
 pub mod trade;
 pub mod trade_run;
+pub mod wagon;
 pub mod wander;
 pub mod warzone;
 pub mod work;
@@ -55,6 +57,7 @@ use pb_web::Activity;
 
 pub use auction::Auction;
 pub use companion::Companion;
+pub use crafting::Crafting;
 pub use duel::Duel;
 pub use dungeon::Dungeon;
 pub use event::Event;
@@ -71,6 +74,7 @@ pub use rest::Rest;
 pub use sail::Sail;
 pub use trade::Trade;
 pub use trade_run::TradeRun;
+pub use wagon::Wagon;
 pub use wander::Wander;
 pub use warzone::Warzone;
 
@@ -159,6 +163,10 @@ pub enum Goal {
     FieldParty(Box<field::Field>),
     /// Fight for the guild's announced siege territory.
     Siege(siege::Goal),
+    /// Summon a wagon and drive it where somebody sent the bot.
+    Wagon(wagon::Wagon),
+    /// Craft a configured item at a bench, buying or gathering the materials.
+    Crafting(crafting::Crafting),
 }
 
 impl Goal {
@@ -211,6 +219,8 @@ impl Goal {
             GoalKind::Delivery => Goal::Delivery(delivery::Delivery::default()),
             GoalKind::FieldParty => Goal::FieldParty(field::Field::new(party)),
             GoalKind::Siege => Goal::Siege(siege::Goal::default()),
+            GoalKind::Wagon => Goal::Wagon(wagon::Wagon::new(args)),
+            GoalKind::Crafting => Goal::Crafting(crafting::Crafting::new(args.as_deref())),
         }
     }
 
@@ -242,6 +252,8 @@ impl Goal {
             Goal::Delivery(_) => GoalKind::Delivery,
             Goal::FieldParty(_) => GoalKind::FieldParty,
             Goal::Siege(_) => GoalKind::Siege,
+            Goal::Wagon(_) => GoalKind::Wagon,
+            Goal::Crafting(_) => GoalKind::Crafting,
         }
     }
 
@@ -292,6 +304,8 @@ impl Goal {
             Goal::Gank(g) => g.start(ctx),
             Goal::Warzone(g) => g.start(ctx),
             Goal::Event(g) => g.start(ctx),
+            Goal::Wagon(g) => g.start(ctx),
+            Goal::Crafting(g) => g.start(ctx),
             Goal::Companion(g) => g.start(ctx),
             Goal::Farm(g) => g.start(ctx),
             Goal::Explore(g) => g.start(ctx),
@@ -319,6 +333,8 @@ impl Goal {
             Goal::Housing(g) => return g.tick(ctx),
             Goal::Dungeon(g) => return g.tick(ctx),
             Goal::Sail(g) => return g.tick(ctx),
+            Goal::Wagon(g) => return g.tick(ctx),
+            Goal::Crafting(g) => return g.tick(ctx),
             Goal::Auction(g) => return g.tick(ctx),
             Goal::Market(g) => return g.tick(ctx),
             Goal::Guild(g) => return g.tick(ctx),
@@ -363,6 +379,8 @@ impl Goal {
             Goal::Housing(g) => g.stop(ctx),
             Goal::Dungeon(g) => g.stop(ctx),
             Goal::Sail(g) => g.stop(ctx),
+            Goal::Wagon(g) => g.stop(ctx),
+            Goal::Crafting(g) => g.stop(ctx),
             Goal::Auction(g) => g.stop(ctx),
             Goal::Market(g) => g.stop(ctx),
             Goal::Guild(g) => g.stop(ctx),
@@ -406,6 +424,8 @@ impl Goal {
             Goal::Housing(_) => Activity::Housing,
             Goal::Dungeon(g) => g.activity(moving, fighting),
             Goal::Sail(g) => g.activity(moving, fighting),
+            Goal::Wagon(g) => g.activity(moving, fighting),
+            Goal::Crafting(g) => g.activity(moving, fighting),
             Goal::Auction(g) => g.activity(moving, fighting),
             Goal::Market(g) => g.activity(moving, fighting),
             Goal::Guild(g) => g.activity(moving, fighting),
@@ -444,6 +464,8 @@ impl Goal {
             Goal::TradeRun(g) => g.describe(out),
             Goal::Dungeon(g) => g.describe(out),
             Goal::Sail(g) => g.describe(out),
+            Goal::Wagon(g) => g.describe(out),
+            Goal::Crafting(g) => g.describe(out),
             Goal::Auction(g) => g.describe(out),
             Goal::Market(g) => g.describe(out),
             Goal::Guild(g) => g.describe(out),

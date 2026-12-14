@@ -1244,9 +1244,23 @@ impl Bot {
             BotCmd::DuelWith(other) => self.pair_with(*other, PairKind::Duel),
             BotCmd::TradeWith(other) => self.pair_with(*other, PairKind::Trade),
             BotCmd::ServerLogLine { level, line } => self.on_server_log_line(*level, line),
-            BotCmd::Pair(_) | BotCmd::Party(_) if pack_busy => {
+            BotCmd::Pair(_) | BotCmd::Party(_) | BotCmd::Ride(_) if pack_busy => {
                 self.log
                     .say("handling a pack; skipping the pairing or party");
+            }
+            BotCmd::Ride(order) => {
+                // Another bot's vehicle with a seat free: board it (the ride duty carries the
+                // boarding out, and walking takes over when it gives up).
+                let r = order.as_ref();
+                self.state.ride = Some(travel::ride::Ride::new(
+                    r.vehicle,
+                    r.driver,
+                    r.at,
+                    r.dest,
+                    self.state.now_ms,
+                ));
+                self.log
+                    .say("ride: a lift was offered, walking to the vehicle");
             }
             BotCmd::Goal(_) | BotCmd::GoalWith { .. } | BotCmd::Pair(_) | BotCmd::Party(_) => {
                 self.brain.command(&cmd)
@@ -1594,7 +1608,9 @@ impl Bot {
         // WATCH_RADIUS used to leave the bot at the sparse unseen rate, and the player saw it
         // rubber-band (frozen at the last update, running animation, then a short snap).
         self.watched = self.real_near
-            || self.state.any_character_within(VIEW_RADIUS, |id| !hub.is_bot_char(id))
+            || self
+                .state
+                .any_character_within(VIEW_RADIUS, |id| !hub.is_bot_char(id))
             || self
                 .state
                 .any_character_within(VIEW_RADIUS, |id| hub.is_bot_char(id));
@@ -1953,8 +1969,8 @@ mod tests {
         // 3 KB plus the fight watch, the death/duel/gate notes and the unreachable-monster
         // pointer the behaviour fixes added (about 100 bytes); the merge with origin/main added
         // 40 more: the trade-pack field in the reactions (the death note was already counted by
-        // the survival branch).
-        assert!(size_of::<Bot>() < 3250, "Bot is {} bytes", size_of::<Bot>());
+        // the survival branch); the ride state for the passenger duty added 40 more.
+        assert!(size_of::<Bot>() < 3320, "Bot is {} bytes", size_of::<Bot>());
         assert!(size_of::<goals::Goal>() <= 160);
         // the command channel slot: boxed orders keep it at the size it had before the travel
         // commands (a `PartyOrder` unboxed would add 8 bytes)

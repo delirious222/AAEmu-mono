@@ -92,6 +92,8 @@ pub struct Plan {
     pub carry_m: f32,
     /// The carrying leg includes a passage on the member's boat.
     pub sea: bool,
+    /// The carrying leg is driven (a farm wagon, `[behavior] land_vehicles`).
+    pub wagon: bool,
 }
 
 impl Plan {
@@ -239,6 +241,7 @@ pub(super) fn candidates_at<D: RouteData + ?Sized>(
                 to_bench_m,
                 carry_m: d2(bench, buyer),
                 sea: false,
+                wagon: false,
             };
             if plan.total_m() <= q.max_route_m {
                 out.push(plan);
@@ -303,6 +306,7 @@ pub(super) fn carry_at<D: RouteData + ?Sized>(
         to_bench_m: 0.0,
         carry_m: d2(from, buyer),
         sea: false,
+        wagon: false,
     })
 }
 

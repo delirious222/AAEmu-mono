@@ -97,54 +97,25 @@ impl Ctx<'_> {
 
     /// Sends a GM command. Only when `bots.gm_bootstrap` is on; returns whether it was sent.
     ///
-    /// The one place a bot's GM lines are made (see [`crate::gm`]): `line` is one of the short
-    /// forms the goals write (`/level 36`, `/labor 100`, `/move x y z`, `/item add self ...`,
-    /// `/gold add self ...`); it is rewritten so that it names the bot itself and the server-side
-    /// target is cleared in front of it in the same flush, so a target left over from a duel can
-    /// never be the victim. Anything else is refused. Logged at debug level.
+    /// The one place a bot's GM lines would be made (see [`crate::gm`]). Refused, always.
+    ///
+    /// Policy: a bot never uses GM commands — no item spawn, no teleport, no admin line, not
+    /// even with `bots.gm_bootstrap` on. Everything a goal wants goes through legitimate game
+    /// mechanics (loot, buying from an NPC, crafting, trade); the goals' non-GM fallbacks are
+    /// the only paths. The siege join is exempt: it is a real packet
+    /// ([`cs::join_siege`]), not a GM command, and the server gates it itself.
     pub fn gm(&mut self, line: &str) -> bool {
-        if !self.cfg.bots.gm_bootstrap {
-            return false;
-        }
-        let wire = match crate::gm::plan(line, &self.persona.name) {
-            Ok(w) => w,
-            Err(e) => {
-                self.log.debug(format!(
-                    "gm: refused {line:?} for {}: {e}",
-                    self.persona.name
-                ));
-                return false;
-            }
-        };
-        self.send_gm(wire)
+        self.log.debug(format!(
+            "gm: refused {line:?} for {}: GM commands are disabled by policy",
+            self.persona.name
+        ));
+        false
     }
 
-    /// Advances the bot's house `house_obj` by `steps` build steps (`/build`, which works on the
-    /// targeted house): the house is targeted in front of the command, in the same flush.
-    pub fn gm_build(&mut self, house_obj: u32, steps: u32) -> bool {
-        if !self.cfg.bots.gm_bootstrap || house_obj == 0 {
-            return false;
-        }
-        self.out.push(cs::change_target(house_obj));
-        self.combat.target_cleared();
-        self.send_gm(crate::gm::plan_build(steps))
-    }
-
-    fn send_gm(&mut self, wire: crate::gm::GmWire) -> bool {
-        if wire.pre == crate::gm::Pre::ClearTarget {
-            self.clear_target();
-        }
-        let Some(out) = cs::gm_command(&wire.line) else {
-            return false;
-        };
-        if wire.line.starts_with("/move") {
-            // the server answers a /move with SCTeleportUnit (or a chat line that refuses it)
-            self.expect(Req::Teleport, 0);
-        }
-        self.log
-            .debug(format!("gm {}: {}", self.persona.name, wire.line));
-        self.out.push(out);
-        true
+    /// Would advance the bot's house `house_obj` by `steps` build steps (`/build`). Refused,
+    /// always: see [`Ctx::gm`] — a house is built through the real construction flow.
+    pub fn gm_build(&mut self, _house_obj: u32, _steps: u32) -> bool {
+        false
     }
 
     /// Files a report of a problem with the server (see [`crate::issues`]). The bot's identity,
@@ -183,14 +154,17 @@ impl Ctx<'_> {
     }
 
     /// Whether GM commands may be used.
+    /// Whether GM commands may be used. Always `false`: policy — a bot never uses GM commands
+    /// (see [`Ctx::gm`]). Kept so the goals' fallbacks read naturally; `bots.gm_bootstrap` in
+    /// the config is accepted but ignored.
     pub fn gm_allowed(&self) -> bool {
-        self.cfg.bots.gm_bootstrap
+        false
     }
 
     /// Starts a trip to (x, y), stopping `radius` metres short. A trip of more than 1.2 km goes
     /// through a portal when `behavior.portals` is on and the bot's book has an entry near the
     /// destination (then the motion stays idle while the portal journey runs and the goal waits,
-    /// see [`crate::bot::travel`]); long trips otherwise use `/move` when the config allows it.
+    /// see [`crate::bot::travel`]); everything else is walked — GM `/move` is banned.
     pub fn travel(&mut self, x: f32, y: f32, radius: f32, pace: Pace) {
         // a far trip may go by portal (a gate to a book entry near the destination, or a recall)
         if super::travel::far_trip(self, x, y) {
@@ -201,11 +175,6 @@ impl Ctx<'_> {
             Some((dx, dy)) => (dx, dy),
             None => (x, y),
         };
-        let teleport = if self.cfg.bots.gm_bootstrap {
-            self.cfg.bots.long_travel_teleport_m
-        } else {
-            0.0
-        };
         let mut env = MotionEnv {
             ground: self.state.place.ground(self.world),
             now_ms: self.now_ms,
@@ -214,14 +183,8 @@ impl Ctx<'_> {
             send_gap_ms: 0,
             combat: false,
         };
-        let jump = self
-            .motion
-            .travel_to(x, y, radius, pace, teleport, &mut env);
-        if let Some([jx, jy, jz]) = jump {
-            if self.gm(&format!("/move {jx:.1} {jy:.1} {jz:.1}")) {
-                self.motion.begin_teleport(self.now_ms);
-            }
-        }
+        // 0 = never ask the motion for a GM jump; the whole trip is walked
+        let _jump = self.motion.travel_to(x, y, radius, pace, 0.0, &mut env);
     }
 
     /// One waypoint beside a monster more than `[survival] travel_danger_gap` levels above the
@@ -299,10 +262,10 @@ impl Ctx<'_> {
         self.motion.go_to_z(x, y, z, radius, pace, self.now_ms);
     }
 
-    /// Whether `bots.gm_bootstrap` lets this bot use `/move` for a trip of `dist` metres.
-    pub fn would_teleport(&self, dist: f32) -> bool {
-        self.cfg.bots.gm_bootstrap
-            && self.cfg.bots.long_travel_teleport_m > 0.0
-            && dist > self.cfg.bots.long_travel_teleport_m
+    /// Whether a trip of `dist` metres may be GM-teleported. Never: GM commands are banned (see
+    /// [`Ctx::gm`]), so every goal plans its trips as walks and portals only. Kept so the goals'
+    /// fallbacks read naturally; `bots.gm_bootstrap` in the config is accepted but ignored.
+    pub fn would_teleport(&self, _dist: f32) -> bool {
+        false
     }
 }
