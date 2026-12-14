@@ -8,6 +8,7 @@
 use aa_proto::cs::{self, Out, SkillObject};
 use aa_proto::game::LEVEL_GAME;
 use aa_proto::opcodes::cs as op;
+use aa_proto::pos::encode_position;
 
 #[track_caller]
 fn game(out: Out, opcode: u16, body: &[u8]) {
@@ -408,6 +409,52 @@ fn ship_request_is_a_type_4_move_with_throttle_before_steering() {
         cs::ship_request(1, 0, -127, 127),
         op::CSMoveUnitPacket,
         &[1, 0, 0, 4, 0, 0, 0, 0, 0, 0x81, 0x7F],
+    );
+}
+
+#[test]
+fn vehicle_move_is_a_type_2_move_with_a_yaw_quaternion_and_wire_velocity() {
+    // CSMoveUnitPacket::read (packets/c2g_world.rs:227): bc obj, u8 type; MoveType::read
+    // (models/movement.rs:261): u32 time, u8 flags (bit 0x10 would add u32 + u8); then
+    // VehicleMove::read (:509): position, 3 x i16 vel, 3 x i16 rot, 3 x f32 ang vel, f32
+    // steering, u8 wheel count. The rotation is the wire packing of the slave quaternion
+    // ((x, y, z) written as (x, z, y), see `get_slave_rotation_from_quat`): a pure yaw is the
+    // quaternion (0, 0, sin(yaw/2), cos(yaw/2)), so the wire slot y carries sin(yaw/2)*32767
+    // and the server's yaw comes back as the math yaw. The velocity is on the unit-move wire
+    // scale (32767/60 per m/s), like `move_unit` writes it.
+    let yaw = std::f32::consts::FRAC_PI_2;
+    let pos = [0.0, 0.0, -100.0]; // encodes to nine zero bytes (z = -100 is the zero slot)
+    let mut body = vec![0x0C, 0x0B, 0x0A, 2, 0x04, 0x03, 0x02, 0x01, 0x00];
+    body.extend_from_slice(&encode_position(pos[0], pos[1], pos[2]));
+    // vel = (cos(yaw), sin(yaw)) * 9 on the wire scale; cos(PI/2) * 9 rounds to 0
+    let wire = |v: f32| (v * 32767.0 / 60.0).round() as i16;
+    body.extend_from_slice(&wire(0.0).to_le_bytes());
+    body.extend_from_slice(&wire(9.0).to_le_bytes());
+    body.extend_from_slice(&0i16.to_le_bytes());
+    body.extend_from_slice(&0i16.to_le_bytes()); // rotation x
+    body.extend_from_slice(&0i16.to_le_bytes()); // rotation y
+    body.extend_from_slice(&(23_169i16).to_le_bytes()); // (sin(PI/4) * 32767).trunc()
+    body.extend_from_slice(&[0; 12]); // ang vel x/y/z, f32 zeros
+    body.extend_from_slice(&[0; 4]); // steering
+    body.push(0); // wheel count
+    game(
+        cs::vehicle_move(0x0A_0B0C, 0x0102_0304, pos, yaw, 9.0),
+        op::CSMoveUnitPacket,
+        &body,
+    );
+    // driving east at 5 m/s: the velocity points along +x, the rotation slot is zero
+    let mut body = vec![1, 0, 0, 2, 0, 0, 0, 0, 0];
+    body.extend_from_slice(&encode_position(100.0, 200.0, -100.0));
+    body.extend_from_slice(&wire(5.0).to_le_bytes());
+    body.extend_from_slice(&0i16.to_le_bytes());
+    body.extend_from_slice(&0i16.to_le_bytes());
+    body.extend_from_slice(&[0; 6]); // rotation x/y/z
+    body.extend_from_slice(&[0; 16]); // ang vel + steering
+    body.push(0);
+    game(
+        cs::vehicle_move(1, 0, [100.0, 200.0, -100.0], 0.0, 5.0),
+        op::CSMoveUnitPacket,
+        &body,
     );
 }
 

@@ -503,6 +503,12 @@ pub struct BotState {
     pub trade: super::goals::trade::TradeLog,
     /// Housing notes: the tax quote, object ids of the bot's houses, the map marker.
     pub house_log: super::goals::housing::HouseLog,
+    /// A ride the coordinator offered (another bot's vehicle to board; `None` = not riding).
+    pub ride: Option<super::travel::ride::Ride>,
+    /// Bot clock of the last lift request sent on a long walk (0 = none yet).
+    pub hitch_sent_ms: u64,
+    /// Bot clock of the next ride offer a driving bot may send (0 = at once).
+    pub wagon_offer_ms: u64,
     /// Economy notes the trade-run goal reads: refusals, craft casts, payment mails, bad routes.
     pub econ: Ledger,
     /// What the quest goal remembers between its runs (failed and quarantined quests).

@@ -446,7 +446,7 @@ pub enum Command {
 
 impl Command {
     /// Values accepted by [`Command::Goal`].
-    pub const GOALS: [&'static str; 26] = [
+    pub const GOALS: [&'static str; 28] = [
         "quest",
         "grind",
         "duel",
@@ -455,6 +455,8 @@ impl Command {
         "housing",
         "dungeon",
         "sail",
+        "wagon",
+        "crafting",
         "auction",
         "market",
         "guild",

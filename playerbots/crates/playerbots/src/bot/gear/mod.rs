@@ -545,7 +545,9 @@ fn free_bag(st: &BotState, mem: &GearMem) -> Option<usize> {
 /// The planner's rules from the configuration.
 pub fn rules(ctx: &Ctx<'_>) -> Rules {
     let g = &ctx.cfg.gear;
-    let gm = ctx.cfg.bots.gm_bootstrap;
+    // GM commands are banned, so nothing is ever minted or GM-regraded; the honest paths
+    // (buy from a vendor or the auction, regrade by hand at the regrade cost) stay.
+    let gm = ctx.gm_allowed();
     Rules {
         buy: g.buy,
         mint: g.mint && gm,

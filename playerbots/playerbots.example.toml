@@ -17,7 +17,7 @@ account_prefix = "pb"
 # that is not set either, a random password generated on the first run and kept in
 # roster.secrets.json next to the roster (owner-only; never in the web API or the logs). Keep that
 # file together with the roster. A roster from before this feature has none: its accounts keep the
-# old public default "playerbots" (with a warning), which gm_bootstrap refuses.
+# old public default "playerbots" (with a warning).
 password = ""
 
 [data]
@@ -49,8 +49,10 @@ roster = "roster.json"
 journal = ""
 # Races for new characters: nuian, elf, hariharan, ferre (the ones 1.2 lets a player create).
 races = ["nuian", "elf", "hariharan", "ferre"]
-# Let bots use GM chat commands (/item add, /gold add, /labor, /move) to get what trade runs and
-# housing need. Requires access level 100 on the bot accounts: `playerbots grant-gm-sql`.
+# Accepted for old config files but IGNORED: bots never use GM commands (/item add, /gold add,
+# /labor, /move, /build) — not even here, not even for tests. Everything comes from legitimate
+# play (loot, NPC purchase, craft, gathering, trade); a goal that cannot get what it needs
+# honestly skips itself with a visible reason.
 gm_bootstrap = false
 # Brain tick while a bot moves or fights, and while it stands still (milliseconds).
 tick_ms = 250
@@ -62,7 +64,7 @@ move_update_ms = 125
 # Run and walk speed in metres per second.
 move_speed = 5.4
 walk_speed = 1.8
-# With gm_bootstrap, trips longer than this many metres use /move instead of walking. 0 = never.
+# Accepted but ignored: GM /move teleports are banned, so every trip is walked (portals aside).
 long_travel_teleport_m = 0
 # Wait after a failed connection (doubles up to the maximum), in seconds.
 reconnect_min_secs = 5
@@ -93,18 +95,25 @@ potions = true
 # never open one.
 open_unidentified = true
 # Let bots trade with real players too. Off: a bot only trades with other bots and declines every
-# trade request of a character that is not one of ours, so nobody can farm the goods and gold the
-# bots mint for themselves (gm_bootstrap).
+# trade request of a character that is not one of ours. (GM commands are banned, so everything a
+# bot holds came by honest means.)
 trade_with_players = false
 # Travel. Bots may use portals (teleport book, recall points, gates).
 portals = true
 # Bots may form parties and enter instance dungeons (goal "dungeon").
 dungeons = true
-# A bot below the level range of a dungeon may raise its level to the minimum with the GM /level
-# command (needs gm_bootstrap; logged). Off: only bots whose level fits run a dungeon.
+# Accepted but ignored: GM /level is banned, so only bots whose level fits run a dungeon.
 dungeon_level_up = false
 # Bots may summon boats and sail (goal "sail").
 sailing = true
+# Bots may summon a farm wagon and drive it (goal "wagon"): a carried trade pack travels by
+# wagon for trips of [wagons] trip_over_m .. trip_under_m when a summon item is in the bag. The
+# vehicle choice is goal-driven: sea trips stay with the boats (sail), long
+# plain trips with the mount, short hops on foot.
+land_vehicles = false
+# Bots may build a house (goal "housing"). false: no bot builds, even one with a design item and
+# tax certificates in the bag.
+build_house = false
 # Bots walk routes on the navigation mesh (nav_<world>.bin in the baked data): around walls and
 # water, along roads, with rounded corners. false = straight lines, as before the mesh existed.
 navmesh = true
@@ -182,8 +191,8 @@ travel_lookahead_m = 60.0
 
 [sail]
 # The boat the sailing goal uses: "rowboat" (default), "clipper", "cutter", "junk", "yawl",
-# "schooner" or "auto" (the boat whose scroll the bot holds, else a boat of its own). Needs
-# gm_bootstrap or the scroll in the bag. The bigger boats need more room: a cutter is launched
+# "schooner" or "auto" (the boat whose scroll the bot holds, else a boat of its own). Needs the
+# scroll in the bag (GM commands are banned). The bigger boats need more room: a cutter is launched
 # from a beach with deep water, sails wide of the coast and berths out at sea.
 ship = "rowboat"
 # Trader guild members can sail an owned boat to a trade buyer on another continent.
@@ -195,8 +204,8 @@ naval_raids = false
 # Mounts and gliders: a bot summons the rideable mate of a summon item it owns for a long
 # overland trip, rides it, dismounts for a fight, a talk, a harvest or a dungeon door, and
 # dismisses it after standing idle. It also wears a glider on its back and glides down a ledge
-# when the way ahead falls away. With bots.gm_bootstrap a bot grants itself the cheapest rideable
-# mount / glider of its level when its bag holds none.
+# when the way ahead falls away. A mount / glider comes from a summon item in the bag (GM
+# commands are banned).
 enabled = true
 # Bots summon and ride mounts.
 mounts = true
@@ -224,6 +233,24 @@ glide_lookahead_m = 30.0
 glide_speed = 9.0
 glide_descent = 3.0
 
+[wagons]
+# Land vehicles: a bot with [behavior] land_vehicles summons a farm wagon (or cart) for a cargo
+# trip, walks to it, takes the driver's seat and drives the navigation-mesh route itself (the
+# driver's client owns the vehicle's movement). The summon scroll must be in the bag (GM commands
+# are banned). Passengers: a wagon or boat with free passenger seats is
+# announced to the coordinator and walking bots with the same destination may board.
+# The summon item template; 0 = the first farm wagon the game data knows (18660, the Farm Wagon,
+# in the 1.2 data; 36293 is the Farm Cart).
+item = 0
+# Driving speed in m/s (the server's move guard allows 45).
+speed = 9.0
+# The shortest trip the wagon is summoned for, in metres.
+trip_over_m = 300.0
+# The longest cargo trip the wagon takes, in metres.
+trip_under_m = 2500.0
+# Dismiss the standing wagon after this many seconds without a trip; 0 keeps it.
+idle_despawn_secs = 120
+
 [market]
 # Selling what the bots gather: auction listings, trade-chat advertisements and sales to players.
 # Only goods the bots came by honestly are sold (looted, gathered, crafted, quest rewards, bought
@@ -233,8 +260,7 @@ enabled = true
 auction = true
 # Bots advertise surplus goods in trade chat (goal "market").
 chat_ads = true
-# Bots sell advertised goods to real players in a trade. Off by default, and ignored while
-# bots.gm_bootstrap is on: what a GM-bootstrapped bot holds may be minted.
+# Bots sell advertised goods to real players in a trade. Off by default.
 sell_to_players = false
 # Where a bot meets a buyer: "auto" (Mirage Isle if it can get there, else the town it is in),
 # "mirage" or "town".
@@ -301,8 +327,7 @@ churn_per_hour = 0.2
 
 [pvp]
 # Player versus player: defending, fights between bots, ganks and warzones. Off until enabled.
-# Attacking real players is a switch of its own (attack_players) and never happens while
-# bots.gm_bootstrap is on: what a GM-bootstrapped bot holds may be minted.
+# Attacking real players is a switch of its own (attack_players).
 enabled = false
 # A bot fights back when a player attacks it.
 defend = true
@@ -421,8 +446,8 @@ own_land = true
 husbandry = false
 # Plant the seeds a harvest gives back on the spot the crop stood.
 replant = true
-# The farthest a bot walks to a farm, a vendor or a plot, in metres. With bots.gm_bootstrap and
-# bots.long_travel_teleport_m a longer trip is a GM /move.
+# The farthest a bot walks to a farm, a vendor or a plot, in metres (anything farther needs a
+# portal).
 max_trip_m = 4000.0
 # Bots with a shady streak also plant "illegal" farms: crops on unprotected land out in the wild,
 # away from roads, towns and people. Planting there costs labor (the seed's use skill, usually 1 or
@@ -438,7 +463,7 @@ wild_outlaw = 0.6
 # bots, unless steal_from_players. The server lets anybody harvest a crop in the wild; for a day
 # after the planting the thief leaves footprints (crime evidence a player can report).
 steal = false
-# With steal: real players' crops too. Never while bots.gm_bootstrap is on.
+# With steal: real players' crops too.
 steal_from_players = false
 
 [gear]
@@ -449,20 +474,37 @@ steal_from_players = false
 enabled = true
 # The goal buys better pieces from merchants (copper only).
 buy = true
-# The goal mints the pieces and lunagems of the bot's tier with GM commands (needs
-# bots.gm_bootstrap).
+# Accepted but ignored: GM minting is banned; the goal buys what it needs instead.
 mint = true
 # The goal sockets lunagems into free sockets: always when the chance is 100 %, a riskier gem only
 # for bots with much gearhead (a failed socketing takes every gem of the piece out).
 socket = true
-# The goal regrades worn pieces with scrolls (needs bots.gm_bootstrap). Only grades a failure cannot
-# destroy; still a gamble, so off by default.
+# The goal regrades worn pieces with scrolls from its bag. Only grades a failure cannot destroy;
+# still a gamble, so off by default.
 regrade = false
 # The most a purchase may cost, in percent of the bot's money (1-100).
 max_spend_pct = 30
 # Seconds between two looks of the equip duty at the bag (1-3600).
 check_secs = 20
 # The farthest a bot goes to a merchant, in metres.
+max_trip_m = 3000.0
+
+[crafting]
+# A bot works a recipe at a crafting bench like a player does: it finds the recipe that makes
+# `item`, buys or gathers the missing materials (never GM commands), walks to a bench that offers
+# the recipe and casts the craft until the bag holds `count` of the product.
+enabled = false
+# The item the bot works toward (a `craft_products` item id); `0` = no craft work.
+item = 0
+# Keep this many of the item in the bag; the goal stops at the count (1-1000).
+count = 1
+# Buy missing materials from a merchant that sells them (copper only, from the shop data).
+buy_materials = true
+# Gather missing materials from the world's gather doodads (walk there, cast the gather skill).
+gather_materials = true
+# The most a purchase may cost in total, in percent of the bot's money (1-100).
+max_spend_pct = 50
+# The farthest a bot goes to a merchant, a gather spot or a bench, in metres.
 max_trip_m = 3000.0
 
 [personality]
@@ -583,7 +625,7 @@ temperature = 0.8
 max_reply_tokens = 80
 # The director: every `director_interval_secs` (per bot, jittered by +-30 %) a bot asks the model
 # what to do next. It is offered at most ten options: the goals it may pick right now (never one
-# that is switched off, cooling down, or needs gm_bootstrap when that is off) and concrete
+# that is switched off, cooling down, or missing what it needs) and concrete
 # variants of them it can do now ("explore <zone>" for a zone it has never been in that is not
 # deadly for its level, "wander to the town of <zone>", "wander home", "farm wild" with
 # [farm] wild and a shady streak). The answer is a short plan; each step starts when the goal

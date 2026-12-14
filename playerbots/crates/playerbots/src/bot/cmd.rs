@@ -57,6 +57,10 @@ pub enum GoalKind {
     FieldParty,
     /// Join and fight in an announced siege.
     Siege,
+    /// Summon a farm wagon and drive it where somebody sent the bot (never picked by scoring).
+    Wagon,
+    /// Craft a configured item at a bench, buying or gathering the materials.
+    Crafting,
 }
 
 /// A set of goals, one bit per [`GoalKind::index`] (the brain's `disabled`, `blocked` and gate
@@ -68,7 +72,7 @@ const _: () = assert!(GoalKind::COUNT <= GoalMask::BITS as usize);
 
 impl GoalKind {
     /// Every goal.
-    pub const ALL: [GoalKind; 25] = [
+    pub const ALL: [GoalKind; 27] = [
         GoalKind::Wander,
         GoalKind::Rest,
         GoalKind::Grind,
@@ -94,6 +98,8 @@ impl GoalKind {
         GoalKind::Delivery,
         GoalKind::FieldParty,
         GoalKind::Siege,
+        GoalKind::Wagon,
+        GoalKind::Crafting,
     ];
 
     /// Number of goals.
@@ -132,6 +138,8 @@ impl GoalKind {
             GoalKind::Delivery => "delivery",
             GoalKind::FieldParty => "field_party",
             GoalKind::Siege => "siege",
+            GoalKind::Wagon => "wagon",
+            GoalKind::Crafting => "crafting",
         }
     }
 
@@ -219,6 +227,20 @@ pub struct PairOrder {
     pub meet_at: (f32, f32),
 }
 
+/// The coordinator's order to a walking bot that may board another bot's vehicle as a passenger
+/// (see [`crate::bot::travel::ride`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RideOrder {
+    /// The vehicle's object id.
+    pub vehicle: u32,
+    /// The driver's bot id.
+    pub driver: u32,
+    /// Where the vehicle is.
+    pub at: [f32; 2],
+    /// Where the ride ends.
+    pub dest: [f32; 2],
+}
+
 /// A message to one bot task.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BotCmd {
@@ -255,6 +277,9 @@ pub enum BotCmd {
     TradeWith(u32),
     /// The coordinator found a partner.
     Pair(PairOrder),
+    /// The coordinator matched the bot to another bot's vehicle as a passenger (owned by the
+    /// vehicles feature). Boxed: an order would make every command 8 bytes larger.
+    Ride(Box<RideOrder>),
     /// The coordinator formed a party and this bot is a member (owned by the dungeons feature;
     /// the brain queues [`GoalKind::Dungeon`] and hands the order to the goal). Boxed: an order is
     /// 48 bytes and would make every command (and every command channel slot) 8 bytes larger.

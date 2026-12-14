@@ -64,8 +64,9 @@ aa-world` (only for shared baked file types); nothing else depends on anything i
   update in front of every packet the server range-checks (loot, talk, quest steps, craft, sell,
   casts); loot windows are opened from at most 3.5 m.
 - GM commands are chat lines starting with `/`; the effective access level is
-  max(account, character); most useful commands need 100. Bots use them only when
-  `gm_bootstrap = true` (see "GM bootstrap").
+  max(account, character); most useful commands need 100. **Bots never use them** (see
+  "GM commands are banned" below): every bot path through `Ctx::gm` refuses, whatever the config
+  says.
 
 ## Goals and behaviour
 
@@ -82,34 +83,30 @@ instead (see [LLM control and the agent API](#llm-control-and-the-agent-api)).
 | Duel | Coordinator pairs two idle bots; they meet, challenge/accept, fight with their PvP rotation, end on the server's `SCDuelEnded`. |
 | Trade | Coordinator pairs two bots; they meet, open a trade window, put up an item and/or money, lock, confirm. |
 | Trade run | Walk to a specialty workbench, craft a trade pack (`CSExecuteCraft`), carry it to a specialty NPC that buys it, sell (`CSSellBackpackGoods`), collect the payment mail. A run starts only at 80 % hit points and skips routes through areas far above the bot's level or zones of the hostile alliance. While the pack is carried the run is the only goal (no event, quest, duel, dungeon or other fight, and no portal the pack buff blocks); a bot that dies with the pack goes back to the death spot for the dropped doodad and only writes the pack off when it is gone (logged, and counted in `Ledger::packs_lost`). |
-| Housing | Get a design (and tax certificates), walk to a free spot inside a housing area, quote (`CSConstructHouseTax`) and place (`CSCreateHouse`); later "go home" when resting. |
+| Housing | Own at most one house. With a design item and tax certificates in the bag, walk to a free spot in a housing area (the spots book), quote (`CSConstructHouseTax`), place (`CSCreateHouse`), then finish construction with the materials in hand (see [House construction](#house-construction-goal-housing)); later "go home" when resting. Off unless `[behavior] build_house = true`. |
 | Farm | Buy seeds, plant them on own land or a public farm, remember the plots, come back when they are ripe, harvest and replant; grows what the population director wishes for or the economy board calls scarce (see [Farming](#farming-botfarm-goal-farm)). |
 | Rest | Stand still out of combat until HP/MP recover. |
 | Social | Reply to whispers/local chat from real players (LLM if enabled, canned lines otherwise). |
 
-### GM bootstrap
+### GM commands are banned
 
-Trade runs and housing need materials, labor, tax certificates or gold that a fresh level-1
-character does not have. With `gm_bootstrap = true` and access level 100 on the bot accounts, bots
-give themselves exactly what the goal needs (`/item add self …`, `/labor …`, `/gold add self …`)
-and may use `/move` for long travel. Without it those goals are skipped with a visible reason.
-`playerbots grant-gm-sql` prints the SQL that grants access level 100 to the bot accounts
-(`WHERE username IN (...)` with exactly the accounts of the roster; `--game-db` / `--login-db` name
-the MySQL databases when the server does not use `aaemu_game` / `aaemu_login`). The bot accounts
-are GM accounts then, so `gm_bootstrap` is refused with the public default or an empty password;
-without an explicit `server.password` / `$PLAYERBOTS_PASSWORD` the first run generates a random
-one into `roster.secrets.json` (`secrets.rs`).
+A rule with no exception: **a bot never sends a GM command** — no `/item add`, no `/gold add`, no
+`/labor`, no `/move`, no `/build`, not even in tests. Everything a bot needs comes from legitimate
+play: loot, NPC purchases (the shop data in `aa-world::economy`), gathering, crafting, trade. The
+choke point is `Ctx::gm` (`gm.rs`): it refuses every line (debug-logged) and `Ctx::gm_allowed()`
+is always `false`, so every goal that once bootstrapped (`gm_bootstrap`) now falls back to the
+honest path — a trade run without the materials is skipped with a visible reason, a house needs a
+design item, tax certificates and construction materials in the bag, a wagon or boat needs its
+summon scroll. `bots.gm_bootstrap` is still accepted in the config (old files keep loading) but
+ignored. `playerbots grant-gm-sql` still prints its SQL, but no bot code path reaches it any more.
 
 The server runs some GM commands on the sender's target and falls back to the sender only when
-there is none, and a bot can end up targeting a real player (a duel). So every GM line is written
-through `Ctx::gm` (`gm.rs`): an allowlist that rewrites `/level`, `/labor` and `/move` into the
-explicit own-name form, passes only the `self` forms of `/item add` and `/gold add`, refuses
-everything else, and puts `CSChangeTarget(0)` in front in the same flush. `/build` (which needs the
-house as target) has its own entry point that targets the house first. The target is also cleared
-when a fight against a character ends. Plain chat goes through `cs::chat`, which turns a
-command-like text into nothing; `cs::gm_command` is the only builder that keeps a leading `/`.
-Bots also decline trade requests from real players unless `behavior.trade_with_players` is on (and
-never when they can mint goods).
+there is none, and a bot can end up targeting a real player (a duel) — the reason the choke point
+lives in one place rather than at each call site. Plain chat goes through `cs::chat`, which turns
+a command-like text into nothing; `cs::gm_command` is only ever called from the refusing `Ctx::gm`.
+The one exception that is not a GM command: `/joinsiege` is sent as the real `CSJoinSiege` packet,
+like any player's client would.
+Bots also decline trade requests from real players unless `behavior.trade_with_players` is on.
 
 ## Quest progression (`goals/quest/progress.rs`, `aa-world::quest_atlas`)
 
@@ -155,8 +152,8 @@ bot with only those near goes to a better place instead of farming them.
 
 **Walking.** The goal has a fifth mode, `Travel`, that uses the existing `walk()` legs (the
 navigation mesh in pieces of up to 1500 m, at most ten, the straight line where there is no mesh;
-`Ctx::travel` and the portal journey for trips over 1200 m; `/move` only with
-`long_travel_teleport_m`). Every five seconds it rescans; as soon as a non-trivial quest is within
+`Ctx::travel` and the portal journey for trips over 1200 m; GM `/move` is banned). Every five
+seconds it rescans; as soon as a non-trivial quest is within
 1500 m the trip ends as `InRange` and the picker takes it.
 
 **State and back-offs.** `Memory.progress: Option<Box<Progress>>` (one pointer per bot, allocated by
@@ -304,7 +301,7 @@ already name its goal.
 | `Companion` goal (`goals::companion`, built: see [Parties of real players](#parties-of-real-players-botcompanion-goal-companion)), `[party]` | `bot/goals/companion.rs`, `bot/companion/`, `config.rs` | party with real players (done) |
 | `Farm` goal (`goals::farm`, built: see [Farming](#farming-botfarm-goal-farm)), `[farm]` | `bot/goals/farm.rs`, `bot/goals/farm/`, `bot/farm/`, `config.rs` | farming (done) |
 | `[population]` (the web UI's population director and the server API poll, see [Population](#population-census-economy-board-and-director)) | `config.rs`, `population/` | web director (done) |
-| `[pvp]` `enabled`, `defend`, `never_names`, `only_names`, `max_squad`, `retreat_hp_pct`, `war_kill_cap`; `Config::may_attack_players()` (real players only, never while `bots.gm_bootstrap` is on) | `config.rs` | pvp |
+| `[pvp]` `enabled`, `defend`, `never_names`, `only_names`, `max_squad`, `retreat_hp_pct`, `war_kill_cap`; `Config::may_attack_players()` (real players only) | `config.rs` | pvp |
 | `WorldEvent::ConflictZoneState { zone_group, state, end_unix_s }` (`SCConflictZoneStatePacket`, opcode 0x0ee), `conflict_state::{TENSION .. PEACE, at_war, name}` | `aa-proto` `sc_world.rs` | shared (done) |
 | `BotState::zone_states` (`ZoneStates`, at most 64 zone groups), `BotState::zone_state(zone_group) -> Option<(state, end_unix_s)>`, `BotState::at_war(zone_group)` (state conflict or war) | `bot/zones.rs`, `bot/state.rs` | pvp and events (shared, done) |
 
@@ -370,7 +367,7 @@ goal reads (`Wander` walks to `dest` and strolls there; `Explore` reads `zone`, 
 | `Director` | `bot/director.rs` (in the brain's boxed `Chat`) | Timing (interval, triggers, minimum gap), the request in flight, the plan, the last goals, the level and zone of the last look. |
 | `director_step`, `on_decision`, `next_step`, `director_wake`, `publish_agent` | `bot/brain.rs` | The glue: ask, keep the note and the plan, start the next step when a goal ends, wake on death and failure, fill the agent slot. |
 | `Notes::push_clean` | `journal/notes.rs` | The one way a note gets into the journal (director and `note` command). |
-| `Wander::with_args` | `bot/goals/wander.rs` | `dest`: travel there in legs (`pvp::walk::Walker`, so portals and `/move` work), then stroll around it. |
+| `Wander::with_args` | `bot/goals/wander.rs` | `dest`: travel there in legs (`pvp::walk::Walker`, so portals work), then stroll around it. |
 | `ZoneNames`, `resolve_zones`, `act_command`, `write_note`, `observe`, `AgentSlot` | `agent.rs`, `hub.rs` (`Hub::zones`, `SlotInner::agent`) | Zone names to keys, `act` to `BotCmd::GoalWith`, the `note` command, the observation. |
 | `Tool`, `Observation`, `AgentBot`, `ZoneEntry`, `Command::Note`, `BotHub::{observe, zones}` | pb-web `agent.rs`, `types.rs`, `server.rs` | The catalog and the read routes `/api/agent/{tools,bots,observe/{id},zones}`. |
 | `mcp::{handle, tool_request, call_result, serve, Bridge}` | `agent/mcp.rs`, `main.rs` | MCP over stdio (JSON-RPC 2.0) forwarding tool calls to the web API. |
@@ -533,8 +530,7 @@ compact, checked by an ignored test with `AA_COMPACT`), works anywhere (`World::
 empty) and is off its cooldown. It is cast on the bot itself with `CSStartSkill` with an item
 caster (`cs::start_skill_item`, as the guild supplies do while resting) and the skill is held back
 6 s on the bot's side. The bot drinks what it already carries (loot, quest rewards, guild
-supplies, GM bootstrap); where potions are bought is not part of the duty. `potions = false` turns
-it off.
+supplies); where potions are bought is not part of the duty. `potions = false` turns it off.
 
 ## Opening unidentified pieces (`bot/gear/open.rs`, `[behavior] open_unidentified`)
 
@@ -622,7 +618,7 @@ is off until `[farm] enabled`.
   bonus when the bot already holds seeds. Everything it reads is behind the `Env` trait (the
   scarcity view, the wish list, the vendors, the bag, the farm board), so it is tested without a
   world. `make_plan` caps a run at five seeds and decides how to get them: buy (a vendor and the
-  money), mint with a GM command (`bots.gm_bootstrap` only), or the seeds in the bag.
+  money), or the seeds in the bag (GM commands are banned, so nothing is ever minted).
 * **Sites** (`bot/farm/site.rs`): a `Site` is the garden of one of the bot's houses (the square of
   `garden_radius` around the house, from the housing data) or a public farm polygon; `pick_spot` draws
   a free point at least 1.6 m from any known crop, away from the polygon's edge, not on a refused
@@ -781,7 +777,7 @@ boxed in its goal, the wild-farm state is in the boxed `FarmMem` and the journal
 * Stealing (`[farm] steal`): a farming bot keeps the ripe crops of others out in the wild that are in
   view (`FarmMem::foreign`, four at most). An outlaw with no real player near takes one
   (`steal_target`): the crop of another bot of this process, or of anybody with
-  `steal_from_players` (never with `bots.gm_bootstrap`). The crop goes into the memory as
+  `steal_from_players`). The crop goes into the memory as
   `STOLEN_LAND` (10) for one harvest run: a dishonest window, no replanting, forgotten when the run
   ends. The bot does not know when the crop was planted, so a theft within the 24 hours leaves
   footprints for the owner.
@@ -795,8 +791,9 @@ Tests: `presence/tests.rs` and the `schedule` and `plan` unit tests; `landmarks`
 ## Gear (`bot/gear/`, goal `gear`)
 
 Bots wear the best pieces they have for their level, get better ones as they level, socket lunagems
-and, if the operator allows it, regrade. On with `[gear] enabled` (the default); minting and
-regrading need `bots.gm_bootstrap`, regrading also `[gear] regrade`.
+and, if the operator allows it, regrade. On with `[gear] enabled` (the default); GM commands are
+banned, so nothing is ever minted — the goal buys instead — and regrading needs `[gear] regrade`
+and the scrolls in the bag.
 
 * **Protocol** (`aa-proto`, byte-exact tests in `tests/cs_gear.rs` and `tests/sc_gear.rs`):
   `cs::swap_items` (`CSSwapItemsPacket` 0x03a: `u64 from_item_id, u64 to_item_id, u8 from_slot_type,
@@ -1314,13 +1311,12 @@ junk, yawl, schooner) launch, steer, plan and berth differently, see [Bigger hul
 Gear -> Plan -> Shore -> Summon -> Board -> Sail -> Land            Abort (every failure, then Failed)
 ```
 
-- **Gear**: a scroll in the bag is used; otherwise, with `gm_bootstrap`, `/item add self <scroll> 1`
-  with the cheapest scroll of the hull family (`ShipFamily`, `Boats::scroll_for`): the default is
-  17906, the rowboat (the cheapest scroll of the data with a driver seat and a top speed of 2.5 m/s
-  or more). `[sail] ship = "auto"` takes the family of a scroll the bag holds, else a boat of the
-  bot's own (a roll seeded by the character id; merchants favour the schooner). A boat left over
-  from an earlier trip is despawned first. Without GM and without a scroll the goal fails
-  (`NoTarget`) and the brain's 60 s failure cooldown applies.
+- **Gear**: a scroll in the bag is used (GM commands are banned, so none is ever minted).
+  `[sail] ship` picks the hull family: the default is "rowboat" (17906, the cheapest scroll of the
+  data with a driver seat and a top speed of 2.5 m/s or more). `[sail] ship = "auto"` takes the
+  family of a scroll the bag holds, else a boat of the bot's own (a roll seeded by the character
+  id; merchants favour the schooner). A boat left over from an earlier trip is despawned first.
+  Without a scroll the goal fails (`NoTarget`) and the brain's 60 s failure cooldown applies.
 - **Plan** (`goals/sail/trip.rs`): the nearest beach with open water in front of it is the launch
   (`find_shore`: land 3 m behind the stand point, water 12 to 28 m off the beach); the landing is a
   beach near a random open-water point 1 to 3 km away (twice as far for a hull that does 6 m/s)
@@ -1470,6 +1466,92 @@ m across; the helm is ignored for the portal time (7 s) after the summon.
 - **Aground**: the server never sets `stuck`, so the machine infers an impact from the speed (see
   Stuck) and backs off at once; a hull stopped at the beach for 8 s is the old stuck window plus 4 s
   for the big hulls.
+
+## Vehicle choice (`bot/travel/vehicle.rs`)
+
+The vehicle is chosen by the trip's **purpose**, not by a fixed slot: the same numbers (distance,
+over sea, cargo) plus a `Purpose` (patrol, cargo, fish, explore, errand) go into the pure
+`choose(&Trip, &Policy) -> Vehicle`, and the goal drives it. At sea a naval patrol wants an armed
+cutter or lutesong, a sea trade run the merchant hull, a fishing trip the longborn fisher, a solo
+exploration the fast clipper (`boat_for_purpose`). On land a carried pack takes the wagon for
+medium trips (`WAGON_OVER_M`..`WAGON_UNDER_M`), a plain trip the mount over
+`mount_summon_over_m`, a short hop is walked. The vehicles themselves stay where they were: the
+boat is the sail goal, the mount the mount duty, the wagon the wagon goal. The policy flags
+(`sailing`, `land_vehicles`, `mounts`) come from `[behavior]`; the trade-run planner and the
+travel decision ask `choose` before they set out, so a walker with a pack on a 300 m to 2.5 km
+land trip summons the wagon instead of trudging.
+
+## Land vehicles (goal `wagon`)
+
+`bot/goals/wagon/` teaches a bot to drive a farm wagon (or cart) the way the sail goal drives a
+boat: obtain the summon scroll (bag only — GM spawning is banned), walk to open ground, cast the
+summon skill, board the driver seat, then drive the navigation-mesh route itself (the driver's
+client owns the vehicle's movement; the same `CSMoveUnit`-type-2 velocity wire scale as the boat,
+unit-per-second encoded in `aa-proto`). A standing wagon is dismissed after
+`[wagons] idle_despawn_secs`. The machine phases are `Summon -> Board -> Drive -> Park` with the
+same failure discipline as sail (a refused summon, a bind nobody answers, a seat lost mid-drive,
+a wagon stuck against a wall, an ignored despawn each end the trip and fall back to walking).
+The goal is gated: `[behavior] land_vehicles = false` by default; the wagon is only summoned for
+cargo trips within `[wagons] trip_over_m .. trip_under_m` at speed `[wagons] speed`.
+
+## Passenger mode (ride offers, `bot/travel/ride.rs`)
+
+A driving bot with free passenger seats announces itself: the wagon goal and the sail goal offer
+`RideOffer { bot, vehicle, at, dest, seats }` to the coordinator every few seconds while underway.
+A walking bot whose destination matches (the coordinator's `match_rides`, a distance window on the
+destination) receives a `BotCmd::Ride`, keeps a `Ride` state machine, walks to the vehicle, casts
+the passenger-seat skill and rides until the vehicle is near the destination — then leaves the
+seat and walks the last bit. Every way out falls back to walking: the boarding refused, the seat
+never granted, the vehicle that never moves, the offer expired. The walker also asks on its own: a
+long trip on foot sends a `HitchRequest` to the coordinator, so a driver headed the same way can
+pick the bot up. A bot that carries a trade pack never hitches and never accepts a ride (its run
+owns the route). Offered seats are spent (a second hitcher waits for the next offer) and the
+offers expire.
+
+## House construction (goal `housing`)
+
+The housing goal completes the real construction flow, gated by `[behavior] build_house = false`:
+a bot owns at most one house and respects the spots book. **Plan** picks a design (a design item
+in the bag; else the Scarecrow Garden, then the cottage, if the data allows), ranks the housing
+areas that allow its category by distance (`spots::rank_areas`), and **Spots** samples candidate
+positions the way the server's footprint rule does (`spots::sample_spots`), away from NPCs and
+doodads in view. **Quote** (`CSConstructHouseTax`) and **Create** (`CSCreateHouse`) place the
+design; a housing refusal (`SCErrorMsg`) marks the spot bad and tries the next one, then the next
+area. The design item and the tax certificates (one per 10 000 copper of the quoted total, plus a
+margin) must be in the bag — bought from NPC or players, never GM-made. **Wait** follows the
+server's construction phase; **Build** finishes supported designs with the construction materials
+in hand (the authored skill, one action at a time), and a bot with a finished house goes home to
+rest. Anything missing skips the goal with a visible reason.
+
+## Crafting (goal `crafting`)
+
+`bot/goals/crafting.rs` works a recipe at a bench like a player does, gated by `[crafting]
+enabled = false` and an `item` (a `craft_products` id; 0 = no craft work). The goal reads the
+recipe from the world data (`aa_world::economy::Craft`), computes the missing materials and finds
+a way to get each: a merchant that sells it (from the shop data, copper prices only, budget-capped
+by `max_spend_pct` of the bot's money) or a gather doodad in the world (walk there, cast the
+gather skill). Then it walks to a bench that offers the recipe (`craft.benches`, in view or via
+the spawn tables, within `max_trip_m`) and casts `CSExecuteCraft` until the bag holds `count` of
+the product — with the same guardrails as the other machines: a refused cast goes back to the
+bench (materials are spent per batch), a silent cast is retried a bounded number of times, a buy
+that is refused or too dear falls back to gathering, and the whole job times out. The pure
+machine (`Input` in, `Act`s out) is tested against a scripted world, like the wagon's.
+
+## How the brain decides (recent changes)
+
+Three additions make the brain spend less time doing nothing and more time doing the useful thing:
+
+- **Travel by purpose** ([Vehicle choice](#vehicle-choice-bottravelvehiclers)): the travel and
+  trade-run planners ask `vehicle::choose` before setting out, so a laden bot takes the wagon, a
+  sea trip the boat, a plain trip the mount and a short hop its feet — instead of one fixed
+  behaviour per goal.
+- **Riding with others** ([Passenger mode](#passenger-mode-ride-offers-bottravelriders)): a walker
+  with a matching destination hitches a lift instead of walking or swimming; the duty sits next to
+  the portal duty in the brain, so it composes with every goal.
+- **Craft work** ([Crafting](#crafting-goal-crafting)): a bot that wants an item it cannot buy or
+  loot makes it — buy or gather the materials, work the bench — instead of idling on a wish it
+  cannot satisfy. Every fallback ends in an honest skip with a visible reason, never in a GM
+  shortcut.
 
 ## Population: census, economy board and director
 

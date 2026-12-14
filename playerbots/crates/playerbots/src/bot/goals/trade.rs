@@ -1175,10 +1175,10 @@ fn set_partner(ctx: &Ctx<'_>, bot: Option<u32>) {
 }
 
 /// Whether real players (characters that are not our bots) may trade with this bot: only with
-/// `behavior.trade_with_players`, and never while `bots.gm_bootstrap` is on, because what the bot
-/// holds may then be GM-made goods and gold that no player should be able to collect.
+/// `behavior.trade_with_players`. (GM commands are banned, so every item a bot holds came by
+/// honest means and no player can collect minted goods or gold.)
 pub fn players_may_trade(cfg: &crate::config::Config) -> bool {
-    cfg.behavior.trade_with_players && !cfg.bots.gm_bootstrap
+    cfg.behavior.trade_with_players
 }
 
 /// Whether the unit `obj` is a character of one of our bots (known by the hub).
@@ -1975,15 +1975,14 @@ mod tests {
     }
 
     #[test]
-    fn real_players_may_trade_only_when_asked_for_and_never_with_gm_goods() {
+    fn real_players_may_trade_only_when_asked_for() {
         use crate::config::Config;
         let mut cfg = Config::default();
         assert!(!players_may_trade(&cfg), "off by default");
         cfg.behavior.trade_with_players = true;
         assert!(players_may_trade(&cfg));
-        // what a GM-bootstrapped bot holds may be minted: nothing of it goes to a player
-        cfg.bots.gm_bootstrap = true;
-        assert!(!players_may_trade(&cfg));
+        // (GM commands are banned, so every item a bot holds came by honest means and the gate
+        // has no GM clause any more)
         cfg.behavior.trade_with_players = false;
         assert!(!players_may_trade(&cfg));
         // a request from a player the gate does not allow is declined by the brain

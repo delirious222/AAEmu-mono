@@ -1864,3 +1864,46 @@ pub fn ship_request(ship_obj: u32, time: u32, throttle: i8, steering: i8) -> Out
             .write_i8(steering);
     })
 }
+
+/// `CSMoveUnitPacket` (0x089) of move type 2 (`Vehicle`): the land vehicle the bot drives. While
+/// the driver is seated (attach point 1) the server takes the car's transform from this packet
+/// (after the move guard, 45 m/s sustained) and broadcasts it as `SCOneUnitMovement` to
+/// everyone; the seated driver's own type-1 moves are ignored. Server read:
+/// `packets/c2g_world.rs`, `MoveType::read` `models/movement.rs:261`, `VehicleMove::read`
+/// `:509`, handler `systems/vehicles/movement.rs:70`.
+///
+/// `yaw` is radians counter-clockwise (`atan2` convention, as [`crate::sc_travel::ShipMotion::yaw`]);
+/// it is encoded as the slave rotation `(0, 0, sin(yaw/2) * 32767)` — a pure yaw quaternion, the
+/// inverse of `get_slave_rotation_in_degrees` (`utils/math.rs:191`). `speed` is the horizontal
+/// speed in m/s (the `vel` the client physics reports, encoded like the unit moves do). The
+/// angular velocities, the steering and the wheel velocities are zero (the server only stores
+/// and echoes the transform).
+///
+/// Body: `bc car, u8 2, u32 time, u8 0 flags, position(9), i16 vel x 3, i16 rot x 3, f32 ang_vel
+/// x 3, f32 steering, u8 0 wheel count`.
+pub fn vehicle_move(car_obj: u32, time: u32, pos: [f32; 3], yaw: f32, speed: f32) -> Out {
+    // (velocity on the same wire scale the unit moves use, see [`move_unit`]; the rotation a
+    // `(short)float` truncation like `PacketStream::to_short`)
+    let wire = |v: f32| (v * VELOCITY_WIRE_PER_MPS).round().clamp(-32768.0, 32767.0) as i16;
+    let short = |v: f32| (v.trunc() as i64) as i16;
+    let (vx, vy) = (yaw.cos() * speed, yaw.sin() * speed);
+    let rot_z = (yaw * 0.5).sin() * 32_767.0;
+    game(cs::CSMoveUnitPacket, |s| {
+        s.write_bc(car_obj)
+            .write_u8(2) // MoveTypeEnum.Vehicle
+            .write_u32(time)
+            .write_u8(0) // flags: no sc type / phase
+            .write_position(pos[0], pos[1], pos[2])
+            .write_i16(wire(vx))
+            .write_i16(wire(vy))
+            .write_i16(0) // vel z: a wagon stays on the ground
+            .write_i16(0) // rotation x
+            .write_i16(0) // rotation y
+            .write_i16(short(rot_z))
+            .write_f32(0.0) // ang vel x
+            .write_f32(0.0) // ang vel y
+            .write_f32(0.0) // ang vel z
+            .write_f32(0.0) // steering
+            .write_u8(0); // wheel count
+    })
+}

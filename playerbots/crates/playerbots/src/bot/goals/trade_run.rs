@@ -372,7 +372,9 @@ impl Env for Live<'_, '_> {
                 ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
                 cands.extend(ranked.into_iter().map(|(_, p)| p));
             }
-            if let Some(p) = plan::pick(&cands, ctx.rng) {
+            if let Some(mut p) = plan::pick(&cands, ctx.rng) {
+                // the vehicle policy: a laden land leg of a middle distance is driven
+                p.wagon = wagon_wanted(ctx, p.carry_m);
                 return sea
                     .filter(|s| {
                         assignment.is_some()
@@ -455,6 +457,30 @@ impl Env for Live<'_, '_> {
     fn say(&self, text: &str) {
         self.0.log.say(text);
     }
+}
+
+/// The vehicle policy for the carrying leg: a laden land trip of a middle distance is driven
+/// ([`crate::bot::travel::vehicle::choose`]), when land vehicles are on, the bot is settled and
+/// its bag holds a wagon summon item.
+fn wagon_wanted(ctx: &Ctx<'_>, carry_m: f32) -> bool {
+    if !ctx.cfg.behavior.land_vehicles || !super::wagon::ready(ctx) {
+        return false;
+    }
+    let policy = crate::bot::travel::vehicle::Policy {
+        sailing: ctx.cfg.behavior.sailing,
+        mounts: ctx.cfg.mounts.enabled && ctx.cfg.mounts.mounts,
+        land_vehicles: ctx.cfg.behavior.land_vehicles,
+        mount_summon_over_m: ctx.cfg.mounts.summon_over_m,
+    };
+    crate::bot::travel::vehicle::choose(
+        &crate::bot::travel::vehicle::Trip {
+            metres: carry_m,
+            over_sea: false,
+            laden: true,
+            purpose: crate::bot::travel::vehicle::Purpose::Cargo,
+        },
+        &policy,
+    ) == crate::bot::travel::vehicle::Vehicle::Wagon
 }
 
 fn sea_trader(ctx: &Ctx<'_>) -> Option<u32> {
@@ -723,6 +749,10 @@ pub struct TradeRun {
     plan: Option<Plan>,
     sea_passage: Option<Box<super::Sail>>,
     sea_complete: bool,
+    /// The carrying leg driven in a farm wagon (`plan.wagon`).
+    land_passage: Option<Box<super::Wagon>>,
+    /// The wagon drive was tried and gave up: the rest of the run walks.
+    wagon_tried: bool,
     /// The one-line description for the web UI.
     text: Box<str>,
     end_ms: u64,
@@ -759,6 +789,9 @@ impl TradeRun {
         let status = match self.plan {
             Some(plan) if plan.sea && self.phase == Phase::ToBuyer && !self.sea_complete => {
                 self.sail_to_buyer(ctx, &plan)
+            }
+            Some(plan) if plan.wagon && self.phase == Phase::ToBuyer && !self.wagon_tried => {
+                self.drive_to_buyer(ctx, &plan)
             }
             _ => self.step(&mut Live(ctx)),
         };
@@ -805,6 +838,47 @@ impl TradeRun {
         }
     }
 
+    /// The carrying leg in a farm wagon: an embedded [`Wagon`](super::Wagon) drive to the buyer
+    /// (the plan's `wagon` flag was set by the vehicle policy at plan time). A drive that fails
+    /// does not fail the run: the bot walks the leg instead (and does not try the wagon again).
+    fn drive_to_buyer(&mut self, ctx: &mut Ctx<'_>, plan: &Plan) -> GoalStatus {
+        if ctx.now_ms >= self.end_ms {
+            self.wagon_tried = true;
+            return GoalStatus::Running;
+        }
+        if !carries(ctx.state, plan.item) {
+            return self.fail(
+                &mut Live(ctx),
+                FailReason::NoTarget,
+                "the trade pack is gone",
+            );
+        }
+        let found = find_npc(ctx.state, plan.buyer_tpl, plan.buyer);
+        let dest = found.map_or(plan.buyer, |(_, p)| [p[0], p[1]]);
+        let passage = self.land_passage.get_or_insert_with(|| {
+            let mut wagon = Box::<super::Wagon>::default();
+            wagon.start_passage(ctx, dest);
+            wagon
+        });
+        match passage.tick(ctx) {
+            GoalStatus::Running => GoalStatus::Running,
+            GoalStatus::Done => {
+                passage.stop(ctx);
+                self.land_passage = None;
+                self.wagon_tried = true;
+                GoalStatus::Running
+            }
+            GoalStatus::Failed(why) => {
+                passage.stop(ctx);
+                self.land_passage = None;
+                self.wagon_tried = true;
+                ctx.log
+                    .say(format!("trade run: the wagon gave up ({why:?}), walking"));
+                GoalStatus::Running
+            }
+        }
+    }
+
     pub fn owns_combat(&self) -> bool {
         self.sea_passage
             .as_ref()
@@ -823,6 +897,9 @@ impl TradeRun {
         if let Some(mut passage) = self.sea_passage.take() {
             passage.stop(ctx);
         }
+        if let Some(mut passage) = self.land_passage.take() {
+            passage.stop(ctx);
+        }
         if ctx.motion.is_moving() {
             ctx.motion.stop();
         }
@@ -836,6 +913,11 @@ impl TradeRun {
     pub fn describe(&self, out: &mut String) {
         if let Some(passage) = &self.sea_passage {
             out.push_str("Trade run by sea, ");
+            passage.describe(out);
+            return;
+        }
+        if let Some(passage) = &self.land_passage {
+            out.push_str("Trade run by wagon, ");
             passage.describe(out);
             return;
         }

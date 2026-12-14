@@ -39,6 +39,9 @@ pub struct Config {
     pub sail: SailCfg,
     /// Mounts and gliders: summon a ride and glide down ledges.
     pub mounts: MountsCfg,
+    /// Land vehicles: summon a farm wagon and drive it (switched on and off by
+    /// `[behavior] land_vehicles`).
+    pub wagons: WagonsCfg,
     /// Selling: the auction house, trade-chat advertisements, buyers.
     pub market: MarketCfg,
     /// Guilds (expeditions): bots found, join and run them.
@@ -55,6 +58,8 @@ pub struct Config {
     pub farm: FarmCfg,
     /// Gear: equipping, socketing and upgrading what suits the level.
     pub gear: GearCfg,
+    /// Crafting: work a recipe at a bench, buying or gathering the materials.
+    pub crafting: CraftingCfg,
     /// Personalities: chat style, exploring, shady business, gear risk, play time.
     pub personality: PersonalityCfg,
     /// Presence: bots log in and out on schedules of their own, so the world looks played.
@@ -266,6 +271,12 @@ pub struct BehaviorCfg {
     /// Bots may summon boats and sail (the sailing feature, goal `sail`). Off: no bot picks the
     /// goal or boards a boat.
     pub sailing: bool,
+    /// Bots may summon a farm wagon and drive it (the land vehicles feature, goal `wagon`), and
+    /// take cargo trips by wagon instead of on foot. Off: no bot picks the goal or drives.
+    pub land_vehicles: bool,
+    /// Bots may build a house (the housing goal). Off: no bot picks the goal, even one with a
+    /// design item and tax certificates in the bag.
+    pub build_house: bool,
     /// Bots walk routes on the navigation mesh (`nav_<world>.bin` in the baked data) instead of
     /// straight lines. Off: every trip is the straight line, as before the mesh existed.
     pub navmesh: bool,
@@ -308,6 +319,8 @@ impl Default for BehaviorCfg {
             dungeons: true,
             dungeon_level_up: false,
             sailing: true,
+            land_vehicles: false,
+            build_house: false,
             navmesh: true,
             lifelike: true,
             jump_rate: 1.0,
@@ -556,6 +569,39 @@ impl Default for MountsCfg {
             glide_lookahead_m: 30.0,
             glide_speed: 9.0,
             glide_descent: 3.0,
+        }
+    }
+}
+
+/// `[wagons]`: the land vehicle a bot drives (switched on and off by `[behavior]
+/// land_vehicles`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WagonsCfg {
+    /// The summon item template a bot grants itself with `bots.gm_bootstrap` when its bag holds
+    /// none; `0` takes the first farm wagon the game data knows (18660, the Farm Wagon, in the
+    /// 1.2 data; 36293 is the Farm Cart). Without `bots.gm_bootstrap` a bot drives only when its
+    /// bag already holds one.
+    pub item: u32,
+    /// Driving speed in m/s (the driver's own movement packets decide; the server's move guard
+    /// allows 45).
+    pub speed: f32,
+    /// The shortest trip a bot summons the wagon for, in metres (shorter is walked).
+    pub trip_over_m: f32,
+    /// The longest cargo trip a wagon takes, in metres (longer is left to the mount or a portal).
+    pub trip_under_m: f32,
+    /// A wagon that stands unused for this long is dismissed (despawned); `0` keeps it.
+    pub idle_despawn_secs: u32,
+}
+
+impl Default for WagonsCfg {
+    fn default() -> Self {
+        Self {
+            item: 0,
+            speed: 9.0,
+            trip_over_m: 300.0,
+            trip_under_m: 2_500.0,
+            idle_despawn_secs: 120,
         }
     }
 }
@@ -1108,6 +1154,42 @@ impl Default for GearCfg {
     }
 }
 
+/// `[crafting]`: a bot works a recipe at a crafting bench like a player does — materials bought
+/// from a merchant or gathered, the cast made at a bench that offers the recipe. No GM commands.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CraftingCfg {
+    /// Master switch. The crafting goal is picked only when this and `item` are set.
+    pub enabled: bool,
+    /// The item the bot works toward (the `craft_products` item id); the goal finds the recipe
+    /// that produces it. `0` = no craft work.
+    pub item: u32,
+    /// Keep this many of the item in the bag; the goal stops at the count.
+    pub count: u32,
+    /// Buy missing materials from a merchant that sells them (the shop data must have the goods).
+    pub buy_materials: bool,
+    /// Gather missing materials from the world's gather doodads (walk there, cast the skill).
+    pub gather_materials: bool,
+    /// The most a purchase may cost in total, in percent of the bot's money (1..=100).
+    pub max_spend_pct: u8,
+    /// The farthest a bot goes to a merchant, a gather spot or a bench, in metres.
+    pub max_trip_m: f32,
+}
+
+impl Default for CraftingCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            item: 0,
+            count: 1,
+            buy_materials: true,
+            gather_materials: true,
+            max_spend_pct: 50,
+            max_trip_m: 3_000.0,
+        }
+    }
+}
+
 /// `[personality]`: every bot has a [`Profile`](crate::roster::Profile) (how chatty, crude and
 /// funny it is, whether it explores, does shady things, cares about gear, and when and how much it
 /// plays). Off: every bot behaves like the neutral profile.
@@ -1620,6 +1702,23 @@ impl Config {
             m.glide_descent.is_finite() && m.glide_descent > 0.0 && m.glide_descent <= 25.0,
             "mounts.glide_descent must be in (0, 25] m/s"
         );
+        let w = &self.wagons;
+        ensure!(
+            w.speed.is_finite() && w.speed > 0.0 && w.speed <= 45.0,
+            "wagons.speed must be in (0, 45] m/s (the server's move guard allows 45)"
+        );
+        ensure!(
+            w.trip_over_m.is_finite() && w.trip_over_m >= 0.0,
+            "wagons.trip_over_m must be a number >= 0"
+        );
+        ensure!(
+            w.trip_under_m.is_finite() && w.trip_under_m >= w.trip_over_m,
+            "wagons.trip_under_m must be >= wagons.trip_over_m"
+        );
+        ensure!(
+            w.idle_despawn_secs <= 86_400,
+            "wagons.idle_despawn_secs must be at most 86400"
+        );
         ensure!(
             self.dungeons.relax_after_secs <= crate::bot::coordinator::MAX_RELAX_SECS,
             "dungeons.relax_after_secs {} is above {}: the coordinator drops a party wish after \
@@ -1994,6 +2093,22 @@ impl Config {
             "gear.max_trip_m {} must be between 50 and 100000",
             g.max_trip_m
         );
+        let c = &self.crafting;
+        ensure!(
+            (1..=100).contains(&c.max_spend_pct),
+            "crafting.max_spend_pct {} must be between 1 and 100",
+            c.max_spend_pct
+        );
+        ensure!(
+            c.count >= 1 && c.count <= 1_000,
+            "crafting.count {} must be between 1 and 1000",
+            c.count
+        );
+        ensure!(
+            c.max_trip_m.is_finite() && (50.0..=100_000.0).contains(&c.max_trip_m),
+            "crafting.max_trip_m {} must be between 50 and 100000",
+            c.max_trip_m
+        );
         let c = &self.social;
         ensure!(
             c.reply_radius_m.is_finite() && c.reply_radius_m >= 0.0,
@@ -2364,14 +2479,24 @@ glide_lookahead_m = 3.0
     fn the_travel_features_are_on_unless_switched_off() {
         let b = Config::default().behavior;
         assert!(b.portals && b.dungeons && b.sailing && b.navmesh);
-        // the example file documents all four and keeps the defaults
+        // land vehicles and house building are opt-in until they have run in the world
+        assert!(!b.land_vehicles && !b.build_house);
+        // the example file documents all of them and keeps the defaults
         let ex = Config::parse(Config::example()).unwrap().behavior;
         assert!(ex.portals && ex.dungeons && ex.sailing && ex.navmesh);
-        for key in ["portals", "dungeons", "sailing", "navmesh"] {
+        assert!(!ex.land_vehicles && !ex.build_house);
+        for (key, value) in [
+            ("portals", true),
+            ("dungeons", true),
+            ("sailing", true),
+            ("navmesh", true),
+            ("land_vehicles", false),
+            ("build_house", false),
+        ] {
             assert!(
                 Config::example().contains(&format!(
                     "
-{key} = true"
+{key} = {value}"
                 )),
                 "{key}"
             );
@@ -2419,6 +2544,40 @@ sailing = 1
             "[behavior]
 sail = true
 ",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_wagons_are_documented_and_off_by_default() {
+        let w = Config::default().wagons;
+        assert_eq!(w.item, 0, "the game data picks the farm wagon");
+        assert_eq!(w.speed, 9.0);
+        assert_eq!(w.trip_over_m, 300.0);
+        assert_eq!(w.trip_under_m, 2_500.0);
+        assert!(!Config::default().behavior.land_vehicles, "opt-in");
+        assert_documented(
+            "wagons",
+            &[
+                "item = 0",
+                "speed = 9.0",
+                "trip_over_m = 300.0",
+                "trip_under_m = 2500.0",
+                "idle_despawn_secs = 120",
+            ],
+        );
+        let ex = Config::parse(Config::example()).unwrap();
+        assert_eq!(ex.wagons.speed, 9.0);
+        assert_eq!(ex.wagons.trip_under_m, 2_500.0);
+        // the feature switch and the section are separate
+        let cfg =
+            Config::parse("[behavior]\nland_vehicles = true\n[wagons]\nspeed = 12.0\n").unwrap();
+        assert!(cfg.behavior.land_vehicles && cfg.wagons.speed == 12.0);
+        for bad in [
+            "[wagons]\nspeed = 0.0\n",
+            "[wagons]\ntrip_over_m = -1.0\n",
+            "[behavior]\nland_vehicles = 1\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }
@@ -3127,6 +3286,43 @@ emote = true
             "[gear]\nmax_trip_m = 10.0\n",
             "[gear]\nmax_trip_m = nan\n",
             "[gear]\nregrade = 1\n",
+        ] {
+            assert!(Config::parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_crafting_keys_have_safe_defaults() {
+        let c = Config::default().crafting;
+        assert!(!c.enabled && c.item == 0, "craft work is opt-in");
+        assert!(
+            c.buy_materials && c.gather_materials,
+            "materials come by game mechanics"
+        );
+        assert_eq!((c.count, c.max_spend_pct, c.max_trip_m), (1, 50, 3_000.0));
+        let ex = Config::parse(Config::example()).unwrap().crafting;
+        assert!(!ex.enabled && ex.item == 0 && ex.count == 1);
+        assert_documented(
+            "crafting",
+            &[
+                "enabled = false",
+                "item = 0",
+                "count = 1",
+                "buy_materials = true",
+                "gather_materials = true",
+                "max_spend_pct = 50",
+                "max_trip_m = 3000.0",
+            ],
+        );
+        let cfg = Config::parse("[crafting]\nenabled = true\nitem = 24116\ncount = 5\n").unwrap();
+        assert!(cfg.crafting.enabled && cfg.crafting.item == 24116 && cfg.crafting.count == 5);
+        for bad in [
+            "[crafting]\nspend = 3\n",
+            "[crafting]\nmax_spend_pct = 0\n",
+            "[crafting]\ncount = 0\n",
+            "[crafting]\ncount = 1001\n",
+            "[crafting]\nmax_trip_m = 10.0\n",
+            "[crafting]\nmax_trip_m = nan\n",
         ] {
             assert!(Config::parse(bad).is_err(), "{bad}");
         }

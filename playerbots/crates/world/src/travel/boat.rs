@@ -35,6 +35,8 @@ pub mod slave_kind {
     pub const SMALL_SAILING_SHIP: u8 = 2;
     pub const SPEEDBOAT: u8 = 3;
     pub const BOAT: u8 = 4;
+    /// The land vehicles a summon item spawns (the farm wagon, the haulers, the cart).
+    pub const MACHINE: u8 = 6;
     pub const FISHBOAT: u8 = 9;
     pub const MERCHANT_SHIP: u8 = 10;
 }
@@ -68,6 +70,12 @@ pub fn is_boat_kind(kind: u8) -> bool {
         kind,
         BIG_SAILING_SHIP | SMALL_SAILING_SHIP | SPEEDBOAT | BOAT | FISHBOAT | MERCHANT_SHIP
     )
+}
+
+/// Whether a `slave_kind_id` is a land vehicle a summon item spawns (the farm wagon, the haulers
+/// and the cart: `slave_kind_id` 6, `MACHINE` in the server's `vehicles/data.rs`).
+pub fn is_wagon_kind(kind: u8) -> bool {
+    kind == slave_kind::MACHINE
 }
 
 /// A boat slave template.
@@ -227,7 +235,7 @@ impl SlaveTemplate {
         (DRIVER_POINT..=PASSENGER_LAST).filter(|p| self.seats & (1 << p) != 0)
     }
 
-    /// The slave is a boat (it is for every template in this table).
+    /// The slave is a boat (the land vehicles are not; see [`is_wagon_kind`]).
     pub fn is_boat(&self) -> bool {
         is_boat_kind(self.kind)
     }
@@ -563,6 +571,8 @@ pub struct BoatScroll {
 pub struct Boats {
     /// Sorted by `(price, item)`.
     scrolls: Vec<BoatScroll>,
+    /// Land vehicle summon items (the same table, the machine slaves), sorted by `(price, item)`.
+    wagons: Vec<BoatScroll>,
     slaves: IdMap<SlaveTemplate>,
 }
 
@@ -603,7 +613,7 @@ impl Boats {
         .context("read summon scrolls")?;
         items.dedup_by_key(|i| i.0);
 
-        // The slaves they summon, keeping boats only.
+        // The slaves they summon, keeping boats and land vehicles.
         let wanted: FxHashSet<u32> = items.iter().map(|i| i.3).collect();
         let slave_names = localized(conn, "slaves", "name");
         let mut rows: Vec<SlaveRow> = Vec::new();
@@ -615,7 +625,7 @@ impl Boats {
             |r| {
                 let id = r.u32(0);
                 slave_kinds.insert(id, r.u8(5));
-                if wanted.contains(&id) && is_boat_kind(r.u8(5)) {
+                if wanted.contains(&id) && (is_boat_kind(r.u8(5)) || is_wagon_kind(r.u8(5))) {
                     rows.push(SlaveRow {
                         id,
                         name: slave_names
@@ -700,34 +710,68 @@ impl Boats {
         )
         .context("read merchant goods")?;
 
+        let mut make_scroll = |&(item, skill, price, slave): &(u32, u32, u32, u32)| {
+            let mut merchants = sold_by.remove(&item).unwrap_or_default();
+            merchants.sort_unstable();
+            merchants.dedup();
+            BoatScroll {
+                item,
+                name: inp
+                    .items
+                    .get(item)
+                    .unwrap_or_else(|| inp.texts.get(TextTable::Item, item).unwrap_or(""))
+                    .into(),
+                price,
+                skill: SkillTiming::of(inp.skills, skill, "summon"),
+                slave,
+                merchants: merchants.into_boxed_slice(),
+            }
+        };
         let mut scrolls: Vec<BoatScroll> = items
             .iter()
-            .filter(|i| slaves.contains(i.3))
-            .map(|&(item, skill, price, slave)| {
-                let mut merchants = sold_by.remove(&item).unwrap_or_default();
-                merchants.sort_unstable();
-                merchants.dedup();
-                BoatScroll {
-                    item,
-                    name: inp
-                        .items
-                        .get(item)
-                        .unwrap_or_else(|| inp.texts.get(TextTable::Item, item).unwrap_or(""))
-                        .into(),
-                    price,
-                    skill: SkillTiming::of(inp.skills, skill, "boat summon"),
-                    slave,
-                    merchants: merchants.into_boxed_slice(),
-                }
-            })
+            .filter(|i| slaves.get(i.3).is_some_and(|s| s.is_boat()))
+            .map(&mut make_scroll)
             .collect();
         scrolls.sort_by_key(|s| (s.price, s.item));
-        Ok(Boats { scrolls, slaves })
+        let mut wagons: Vec<BoatScroll> = items
+            .iter()
+            .filter(|i| slaves.get(i.3).is_some_and(|s| is_wagon_kind(s.kind)))
+            .map(&mut make_scroll)
+            .collect();
+        wagons.sort_by_key(|s| (s.price, s.item));
+        Ok(Boats {
+            scrolls,
+            wagons,
+            slaves,
+        })
     }
 
     /// Boat summon scrolls, cheapest first (ties by item id).
     pub fn scrolls(&self) -> &[BoatScroll] {
         &self.scrolls
+    }
+
+    /// Land vehicle summon items (farm wagon, haulers, cart), cheapest first.
+    pub fn wagons(&self) -> &[BoatScroll] {
+        &self.wagons
+    }
+
+    /// A land vehicle summon item by template.
+    pub fn wagon_scroll(&self, item: u32) -> Option<&BoatScroll> {
+        self.wagons.iter().find(|s| s.item == item)
+    }
+
+    /// The cheapest land vehicle summon item whose slave has a driver seat.
+    pub fn cheapest_wagon(&self) -> Option<&BoatScroll> {
+        self.wagons.iter().find(|s| {
+            self.slave_template(s.slave)
+                .is_some_and(SlaveTemplate::has_driver_seat)
+        })
+    }
+
+    /// The land vehicle a summon item spawns.
+    pub fn wagon_for_item(&self, item: u32) -> Option<&SlaveTemplate> {
+        self.slave_template(self.wagon_scroll(item)?.slave)
     }
 
     /// A scroll by item template.

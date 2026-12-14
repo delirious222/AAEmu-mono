@@ -163,6 +163,8 @@ impl Farm {
         let mut mem = ctx.state.market.take_farm();
         let harvested_before = mem.harvested;
         let mut acts = Vec::new();
+        // GM commands are banned: the farm never mints, it buys or fails
+        let gm = ctx.gm_allowed();
         let status = {
             let world = ctx.world;
             let ops = RealOps {
@@ -184,7 +186,7 @@ impl Farm {
                 now_ms: ctx.now_ms,
                 pos,
                 me_obj: st.me.obj,
-                gm: ctx.cfg.bots.gm_bootstrap,
+                gm,
                 replant: ctx.cfg.farm.replant,
                 money: st.me.money,
                 labor: st.me.labor,
@@ -485,7 +487,8 @@ fn plan_now(
         state,
         hub,
         bot,
-        gm: cfg.bots.gm_bootstrap,
+        // GM commands are banned: no wild-site labour or seed minting ever happens
+        gm: false,
         max_trip_m: fcfg.max_trip_m,
         wished,
         sites: &sites,
