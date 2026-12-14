@@ -105,6 +105,10 @@ pub const REQUEST_TTL: Duration = Duration::from_secs(120);
 /// How long a wish for a dungeon waits for a party before it is dropped. It has to outlive the
 /// relax wait (600 s) plus a little, or a small party could never form after it.
 pub const WISH_TTL: Duration = Duration::from_secs(720);
+
+/// How long a ride offer and a lift request wait for a match (a vehicle moves, so a stale one
+/// would send a walker to where the wagon no longer is).
+pub const RIDE_TTL: Duration = Duration::from_secs(30);
 /// How long a formed party stays in the coordinator's list.
 pub const FORMED_TTL: Duration = Duration::from_secs(45 * 60);
 /// Most remembered parties.
@@ -158,6 +162,36 @@ pub enum CoordMsg {
     Guild(GuildWish),
     /// A bot waits at an ambush post and offers itself to a squad (see [`squad`]).
     Ambush(Standby),
+    /// A bot announces its vehicle to passengers headed the same way.
+    Ride(RideOffer),
+    /// A walking bot asks for a lift.
+    Hitch(HitchRequest),
+}
+
+/// A driver's ride offer: a vehicle with free passenger seats.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RideOffer {
+    /// The driver's bot id.
+    pub bot: u32,
+    /// The vehicle's object id.
+    pub vehicle: u32,
+    /// Where the vehicle is now.
+    pub at: [f32; 2],
+    /// Where the ride ends.
+    pub dest: [f32; 2],
+    /// Free passenger seats.
+    pub seats: u8,
+}
+
+/// A walker's lift request (see [`crate::bot::travel::ride`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitchRequest {
+    /// The asking bot.
+    pub bot: u32,
+    /// Where it stands.
+    pub at: [f32; 2],
+    /// Where it is going.
+    pub dest: [f32; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -207,6 +241,17 @@ impl CoordHandle {
     /// full (offer again later).
     pub fn standby(&self, offer: Standby) -> bool {
         self.tx.try_send(CoordMsg::Ambush(offer)).is_ok()
+    }
+
+    /// Announces the bot's vehicle to walkers headed the same way. False when the coordinator's
+    /// inbox is full (announce again later).
+    pub fn offer_ride(&self, offer: RideOffer) -> bool {
+        self.tx.try_send(CoordMsg::Ride(offer)).is_ok()
+    }
+
+    /// Asks for a lift on a long walk. False when the coordinator's inbox is full.
+    pub fn request_ride(&self, hitch: HitchRequest) -> bool {
+        self.tx.try_send(CoordMsg::Hitch(hitch)).is_ok()
     }
 
     /// Withdraws a request.
@@ -269,6 +314,10 @@ pub struct Coordinator {
     sites: Vec<Site>,
     wishing: Vec<Wishing>,
     field: Vec<(FieldOffer, Instant)>,
+    /// Ride offers (a driving bot with free passenger seats) with their arrival.
+    rides: Vec<(RideOffer, Instant)>,
+    /// Lift requests (walking bots on a long trip) with their arrival.
+    hitches: Vec<(HitchRequest, Instant)>,
     standing: Vec<Standing>,
     formed: Vec<Formed>,
     next_party: u32,
@@ -291,6 +340,8 @@ pub fn channel(sink: Arc<dyn Dispatch>) -> (CoordHandle, Coordinator) {
             sites: Vec::new(),
             wishing: Vec::new(),
             field: Vec::new(),
+            rides: Vec::new(),
+            hitches: Vec::new(),
             standing: Vec::new(),
             formed: Vec::new(),
             next_party: 1,
@@ -358,6 +409,8 @@ impl Coordinator {
                 self.waiting.retain(|w| w.bot != bot);
                 self.wishing.retain(|w| w.wish.bot != bot);
                 self.field.retain(|(offer, _)| offer.bot != bot);
+                self.rides.retain(|(offer, _)| offer.bot != bot);
+                self.hitches.retain(|(h, _)| h.bot != bot);
                 if let Some(g) = self.guilds.as_mut() {
                     g.cancel(bot);
                 }
@@ -392,6 +445,22 @@ impl Coordinator {
                     self.field.push((offer, now));
                 }
             }
+            CoordMsg::Ride(offer) => {
+                // (an offer renews the earlier one: the vehicle's position and seats are fresh)
+                match self.rides.iter_mut().find(|(o, _)| o.bot == offer.bot) {
+                    Some((prior, at)) => {
+                        *prior = offer;
+                        *at = now;
+                    }
+                    None => self.rides.push((offer, now)),
+                }
+                self.match_rides();
+            }
+            CoordMsg::Hitch(hitch) => {
+                self.hitches.retain(|(h, _)| h.bot != hitch.bot);
+                self.hitches.push((hitch, now));
+                self.match_rides();
+            }
             CoordMsg::Request { kind, bot, at } => {
                 self.waiting.retain(|w| w.bot != bot);
                 self.waiting.push(Waiting {
@@ -416,6 +485,11 @@ impl Coordinator {
             .retain(|w| now.saturating_duration_since(w.since) < WISH_TTL);
         self.field
             .retain(|(_, at)| now.saturating_duration_since(*at) < Duration::from_secs(35));
+        self.rides
+            .retain(|(_, at)| now.saturating_duration_since(*at) < RIDE_TTL);
+        self.hitches
+            .retain(|(_, at)| now.saturating_duration_since(*at) < RIDE_TTL);
+        self.match_rides();
         self.formed
             .retain(|f| now.saturating_duration_since(f.at) < FORMED_TTL);
         if let Some(g) = self.guilds.as_mut() {
@@ -428,6 +502,44 @@ impl Coordinator {
         self.form_field_parties(now);
         self.form_guilds(now);
         self.form_squads();
+    }
+
+    /// Matches lift requests to ride offers: a walker near the vehicle and headed to the same
+    /// place boards it. One seat is spent per match; the walker gets the `BotCmd::Ride` order.
+    fn match_rides(&mut self) {
+        const WALKER_M: f32 = 80.0;
+        const SAME_DEST_M: f32 = 250.0;
+        let mut matched: Vec<u32> = Vec::new();
+        for (hitch, _) in &self.hitches {
+            let found = self.rides.iter().position(|(o, _)| {
+                o.bot != hitch.bot
+                    && o.seats > 0
+                    && (o.at[0] - hitch.at[0]).hypot(o.at[1] - hitch.at[1]) <= WALKER_M
+                    && (o.dest[0] - hitch.dest[0]).hypot(o.dest[1] - hitch.dest[1]) <= SAME_DEST_M
+            });
+            let Some(i) = found else { continue };
+            let order = {
+                let offer = &mut self.rides[i].0;
+                offer.seats -= 1;
+                crate::bot::cmd::RideOrder {
+                    vehicle: offer.vehicle,
+                    driver: offer.bot,
+                    at: offer.at,
+                    dest: hitch.dest,
+                }
+            };
+            if self
+                .sink
+                .send(hitch.bot, crate::bot::cmd::BotCmd::Ride(Box::new(order)))
+                .is_ok()
+            {
+                matched.push(hitch.bot);
+            }
+            if self.rides[i].0.seats == 0 {
+                self.rides.remove(i);
+            }
+        }
+        self.hitches.retain(|(h, _)| !matched.contains(&h.bot));
     }
 
     fn form_field_parties(&mut self, now: Instant) {
@@ -1508,5 +1620,137 @@ mod tests {
         c.expire(t0 + squad::STANDBY_TTL + Duration::from_secs(1));
         assert_eq!(c.standing(), 0);
         assert!(rec.sent.lock().is_empty());
+    }
+
+    fn offer(bot: u32, vehicle: u32, at: [f32; 2], dest: [f32; 2], seats: u8) -> RideOffer {
+        RideOffer {
+            bot,
+            vehicle,
+            at,
+            dest,
+            seats,
+        }
+    }
+
+    fn hitch(bot: u32, at: [f32; 2], dest: [f32; 2]) -> HitchRequest {
+        HitchRequest { bot, at, dest }
+    }
+
+    /// The ride orders sent, in order: `(walker, vehicle, driver)`.
+    fn rides(rec: &Recorder) -> Vec<(u32, u32, u32)> {
+        rec.sent
+            .lock()
+            .iter()
+            .map(|(bot, cmd)| match cmd {
+                BotCmd::Ride(o) => (*bot, o.vehicle, o.driver),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_hitch_near_a_driver_going_the_same_way_is_given_a_ride() {
+        let (rec, _h, mut c) = coordinator();
+        let t0 = Instant::now();
+        c.handle(
+            CoordMsg::Ride(offer(1, 0x600, [500.0, 500.0], [2_000.0, 2_000.0], 2)),
+            t0,
+        );
+        assert!(rec.sent.lock().is_empty(), "an offer alone orders nothing");
+        c.handle(
+            CoordMsg::Hitch(hitch(2, [510.0, 505.0], [2_050.0, 1_980.0])),
+            t0,
+        );
+        assert_eq!(
+            rides(&rec),
+            [(2, 0x600, 1)],
+            "the walker boards the driver's vehicle"
+        );
+        // one seat was spent: another walker still fits, but the offer is then gone
+        c.handle(
+            CoordMsg::Hitch(hitch(3, [500.0, 500.0], [2_000.0, 2_000.0])),
+            t0,
+        );
+        assert_eq!(rides(&rec), [(2, 0x600, 1), (3, 0x600, 1)]);
+        assert!(c.hitches.is_empty(), "matched walkers leave the list");
+        c.handle(
+            CoordMsg::Hitch(hitch(4, [500.0, 500.0], [2_000.0, 2_000.0])),
+            t0,
+        );
+        assert_eq!(
+            rides(&rec).len(),
+            2,
+            "no seats left, nobody else is picked up"
+        );
+    }
+
+    #[test]
+    fn a_hitch_far_from_the_vehicle_or_going_elsewhere_is_not_matched() {
+        let (rec, _h, mut c) = coordinator();
+        let t0 = Instant::now();
+        c.handle(
+            CoordMsg::Ride(offer(1, 0x600, [500.0, 500.0], [2_000.0, 2_000.0], 3)),
+            t0,
+        );
+        // a different destination
+        c.handle(
+            CoordMsg::Hitch(hitch(2, [500.0, 500.0], [4_000.0, 4_000.0])),
+            t0,
+        );
+        // too far from the vehicle (the walker could never board)
+        c.handle(
+            CoordMsg::Hitch(hitch(3, [600.0, 600.0], [2_000.0, 2_000.0])),
+            t0,
+        );
+        // the driver itself does not ride its own vehicle
+        c.handle(
+            CoordMsg::Hitch(hitch(1, [500.0, 500.0], [2_000.0, 2_000.0])),
+            t0,
+        );
+        assert!(rec.sent.lock().is_empty());
+        assert_eq!(c.hitches.len(), 3, "unmatched walkers keep asking");
+    }
+
+    #[test]
+    fn a_ride_offer_expires_and_a_cancel_clears_both_lists() {
+        let (rec, _h, mut c) = coordinator();
+        let t0 = Instant::now();
+        // nothing matches: the walker goes elsewhere, so nothing is sent while they wait
+        c.handle(
+            CoordMsg::Ride(offer(1, 0x600, [500.0, 500.0], [2_000.0, 2_000.0], 2)),
+            t0,
+        );
+        c.handle(
+            CoordMsg::Hitch(hitch(2, [500.0, 500.0], [4_000.0, 4_000.0])),
+            t0,
+        );
+        c.expire(t0 + RIDE_TTL + Duration::from_secs(1));
+        assert!(
+            c.rides.is_empty() && c.hitches.is_empty(),
+            "stale entries are dropped"
+        );
+        assert!(rec.sent.lock().is_empty());
+        // a fresh pair matches; a cancel before the match keeps the walker on foot
+        c.handle(
+            CoordMsg::Hitch(hitch(2, [500.0, 500.0], [2_000.0, 2_000.0])),
+            t0,
+        );
+        c.handle(CoordMsg::Cancel { bot: 2 }, t0);
+        c.handle(
+            CoordMsg::Ride(offer(1, 0x600, [500.0, 500.0], [2_000.0, 2_000.0], 2)),
+            t0,
+        );
+        assert!(c.hitches.is_empty(), "a cancelled walker is not picked up");
+        assert!(rec.sent.lock().is_empty());
+        c.handle(
+            CoordMsg::Hitch(hitch(3, [500.0, 500.0], [2_000.0, 2_000.0])),
+            t0,
+        );
+        assert_eq!(rides(&rec), [(3, 0x600, 1)]);
+        c.handle(CoordMsg::Cancel { bot: 1 }, t0);
+        assert!(
+            c.rides.is_empty(),
+            "a cancelled driver's offer is withdrawn"
+        );
     }
 }

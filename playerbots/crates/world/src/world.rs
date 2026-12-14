@@ -305,8 +305,10 @@ impl World {
             crate::quest::load_droppers(&conn, &hunt, &|n| npc_spawns.has(n))
                 .context("resolve guild hunt item sources")?
         };
-        let economy =
-            Economy::load(&conn, &texts, &skills, &doodads.bench_pairs).context("load crafts")?;
+        let economy = Economy::load(&conn, &texts, &skills, &doodads.bench_pairs, &npcs, &|n| {
+            npc_spawns.has(n)
+        })
+        .context("load crafts")?;
         let housing =
             Housing::load(&conn, &texts, &|i| items.get(i).is_some()).context("load housing")?;
         let areas = AreaIndex::build(&baked.housing_areas);
@@ -844,6 +846,16 @@ impl World {
     /// A crafting recipe.
     pub fn craft(&self, id: u32) -> Option<&Craft> {
         self.economy.craft(id)
+    }
+
+    /// The recipe that produces `item`, if any.
+    pub fn craft_for_product(&self, item: u32) -> Option<&Craft> {
+        self.economy.craft_for_product(item)
+    }
+
+    /// The merchant NPC templates that sell `item` for copper.
+    pub fn item_sellers(&self, item: u32) -> &[u32] {
+        self.economy.sellers_of(item)
     }
 
     /// Trade-pack recipes offered by a bench doodad template.

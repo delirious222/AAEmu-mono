@@ -32,7 +32,8 @@ use rusqlite::Connection;
 use rustc_hash::FxHashMap;
 
 pub use boat::{
-    BoatScroll, Boats, ChildSlave, HullSize, ShipClass, ShipFamily, ShipModelData, SlaveTemplate,
+    is_wagon_kind, BoatScroll, Boats, ChildSlave, HullSize, ShipClass, ShipFamily, ShipModelData,
+    SlaveTemplate, DRIVER_POINT,
 };
 pub use dungeon::{Dungeon, Dungeons, Entrance, DEFAULT_ENTER_COUNT, ENTRY_WINDOW_SECS};
 pub use instance::{

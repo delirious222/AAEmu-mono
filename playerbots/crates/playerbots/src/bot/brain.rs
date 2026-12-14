@@ -65,6 +65,9 @@ pub fn gate(ctx: &Ctx<'_>) -> GoalMask {
     if super::goals::housing::unavailable(ctx).is_some() {
         mask |= 1 << GoalKind::Housing.index();
     }
+    if super::goals::crafting::unavailable(ctx).is_some() {
+        mask |= 1 << GoalKind::Crafting.index();
+    }
     mask
 }
 
@@ -108,6 +111,11 @@ pub fn base_weights(b: &BehaviorCfg, t: &Temperament) -> [f32; GoalKind::COUNT] 
     w[GoalKind::Farm.index()] = super::goals::farm::base_weight(b, t);
     w[GoalKind::Explore.index()] = super::goals::explore::base_weight(b, t);
     w[GoalKind::Gear.index()] = super::goals::gear::base_weight(b, t);
+    // the wagon is only driven when somebody hands the bot a destination (its score is 0)
+    w[GoalKind::Wagon.index()] = super::goals::wagon::base_weight(b, t);
+    // the crafting goal owns its eligibility (the `[crafting]` config and the recipe's
+    // availability decide, see `own_scores` and `gate`)
+    w[GoalKind::Crafting.index()] = 1.0;
     w
 }
 
@@ -139,6 +147,12 @@ fn own_scores(
     });
     s[market] = own_score(blocked, market, || {
         super::goals::market::score(ctx, base[market])
+    });
+    s[GoalKind::Wagon.index()] = own_score(blocked, GoalKind::Wagon.index(), || {
+        super::goals::wagon::score(ctx, base[GoalKind::Wagon.index()])
+    });
+    s[GoalKind::Crafting.index()] = own_score(blocked, GoalKind::Crafting.index(), || {
+        super::goals::crafting::score(ctx, base[GoalKind::Crafting.index()])
     });
     // (the wave-one goals that are not built yet are stubs: 0 until their features exist)
     let wave_one: [(GoalKind, OwnScore); 9] = [
@@ -392,6 +406,8 @@ impl Brain {
             BotCmd::Pause | BotCmd::Resume | BotCmd::Say(_) | BotCmd::Whisper { .. } => {}
             BotCmd::Profile(_) => {}
             BotCmd::DuelWith(_) | BotCmd::TradeWith(_) | BotCmd::ServerLogLine { .. } => {}
+            // (the ride order belongs to the bot task's state, the ride duty carries it out)
+            BotCmd::Ride(_) => {}
             // (the nav result belongs to the motion controller)
             BotCmd::PathReady { .. } => {}
         }
@@ -571,7 +587,10 @@ impl Brain {
         }
         // Portal duty: records book entries, steps a far trip by portal, hops through a gate. While
         // it casts or waits at a gate the goal waits too.
-        let travelling = super::travel::duty(ctx, self.goal.as_ref().map(Goal::kind));
+        let mut travelling = super::travel::duty(ctx, self.goal.as_ref().map(Goal::kind));
+        // Ride duty: carries a lift the coordinator matched out (walk to the vehicle, board,
+        // ride, leave near the destination). While riding, the goal waits.
+        travelling |= super::travel::ride::duty(ctx);
         let Some(goal) = self.goal.as_mut() else {
             return;
         };

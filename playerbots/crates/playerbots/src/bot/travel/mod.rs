@@ -32,6 +32,8 @@ pub mod drive;
 pub mod journey;
 pub mod places;
 pub mod plan;
+pub mod ride;
+pub mod vehicle;
 
 use aa_proto::sc_world::WorldEvent;
 use smallvec::SmallVec;

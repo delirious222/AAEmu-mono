@@ -67,6 +67,7 @@ fn plan() -> Plan {
         to_bench_m: 100.0,
         carry_m: 200.0,
         sea: false,
+        wagon: false,
     }
 }
 
@@ -1011,7 +1012,7 @@ fn sizes_stay_small() {
         size_of::<Ledger>()
     );
     assert!(
-        size_of::<TradeRun>() <= 112,
+        size_of::<TradeRun>() <= 128,
         "TradeRun is {}",
         size_of::<TradeRun>()
     );

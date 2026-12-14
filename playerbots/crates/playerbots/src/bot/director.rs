@@ -139,6 +139,10 @@ pub fn option_text(kind: GoalKind) -> &'static str {
         GoalKind::Rest => "rest: sit down and recover",
         GoalKind::Wander => "wander: stroll around and see the sights",
         GoalKind::Siege => "siege: register and fight for the guild's announced castle siege",
+        GoalKind::Wagon => "wagon: drive a farm wagon to a destination (internal)",
+        GoalKind::Crafting => {
+            "crafting: work a recipe at a bench, buying or gathering the materials"
+        }
     }
 }
 
@@ -1009,7 +1013,7 @@ mod tests {
         // temperament weight, which `own_scores` replaces)
         // (the auction, market, guild, gank, warzone, event, companion and farm goals do too, and
         // are 0 until their features exist)
-        assert_eq!(eligible.len(), GoalKind::COUNT - 16);
+        assert_eq!(eligible.len(), GoalKind::COUNT - 17);
         assert!(!eligible.contains(&GoalKind::Sail));
         assert!(!eligible.contains(&GoalKind::Auction) && !eligible.contains(&GoalKind::Market));
         for g in [
