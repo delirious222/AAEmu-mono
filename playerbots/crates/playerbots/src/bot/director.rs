@@ -1273,6 +1273,40 @@ mod tests {
         assert!(!d.has_plan(8_000));
     }
 
+    #[tokio::test]
+    async fn a_failed_request_ends_silently_and_the_director_asks_again() {
+        let mut rng = fastrand::Rng::new();
+        let mut d = Director::new(&mut rng, 120);
+        let offered: Menu =
+            smallvec::smallvec![Opt::plain(GoalKind::Quest), Opt::plain(GoalKind::Grind),];
+        // a request whose task died before answering (the LLM server is down, say)
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(tx);
+        d.inflight = Some(Inflight {
+            rx,
+            offered: offered.clone(),
+            since_ms: 1_000,
+        });
+        // the utility choice stands; nothing is logged in a loop
+        assert_eq!(d.poll(2_000), None);
+        assert!(d.inflight.is_none());
+        // and after the gap the director asks again: no lock-up, no error loop
+        d.last_ask_ms = Some(1_000);
+        d.next_ask_ms = 1_000;
+        assert_eq!(d.poll(60_000), None);
+        assert!(d.due(1_000 + 120_000, 120_000, false).is_some());
+        // a request that never answers is dropped once its time is over
+        let (_tx, rx) = tokio::sync::oneshot::channel();
+        d.inflight = Some(Inflight {
+            rx,
+            offered,
+            since_ms: 1_000,
+        });
+        assert_eq!(d.poll(1_000 + INFLIGHT_TTL_MS), None, "still waiting");
+        assert_eq!(d.poll(1_000 + INFLIGHT_TTL_MS + 1), None);
+        assert!(d.inflight.is_none(), "the late request clears the slot");
+    }
+
     #[test]
     fn an_answer_maps_to_the_options_that_were_offered() {
         let offered = [

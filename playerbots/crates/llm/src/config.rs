@@ -63,6 +63,13 @@ pub struct LlmConfig {
     /// Upper bound of the model context (KV cache included). The effective context is never
     /// above it and may be lower, sized from the free VRAM.
     pub local_max_context: u32,
+    /// Quantization of the KV cache, key side: `f16`, `q8_0` or `q4_0`. A quantized cache costs
+    /// about half (q8_0) or a quarter (q4_0) of the f16 memory, so the same VRAM buys twice or
+    /// four times the context. Default `q8_0`; under pressure the ladder degrades it before
+    /// the context shrinks.
+    pub local_cache_k: String,
+    /// Quantization of the KV cache, value side (same values and default as `local_cache_k`).
+    pub local_cache_v: String,
     /// VRAM the bots must never touch, in MiB: the owner's game client and everything else on
     /// the GPU come first. The context (and, under pressure, the GPU offload itself) yields
     /// before this reserve is eaten into.
@@ -124,6 +131,8 @@ impl std::fmt::Debug for LlmConfig {
             .field("local_port", &self.local_port)
             .field("local_gpu_layers", &self.local_gpu_layers)
             .field("local_max_context", &self.local_max_context)
+            .field("local_cache_k", &self.local_cache_k)
+            .field("local_cache_v", &self.local_cache_v)
             .field("local_reserve_mib", &self.local_reserve_mib)
             .field("local_poll_secs", &self.local_poll_secs)
             .field("bot_context", &self.bot_context)
@@ -156,6 +165,8 @@ impl Default for LlmConfig {
             local_port: 0,
             local_gpu_layers: 0,
             local_max_context: 4096,
+            local_cache_k: "q8_0".to_string(),
+            local_cache_v: "q8_0".to_string(),
             local_reserve_mib: 4096,
             local_poll_secs: 20,
             local_start_timeout_secs: 120,

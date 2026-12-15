@@ -99,6 +99,10 @@ const MAX_NAME_RETRIES: u32 = 6;
 const LEAVE_WAIT: Duration = Duration::from_secs(2);
 /// Interval of the temple resurrection request while dead.
 const RESURRECT_RETRY_MS: u64 = 5_000;
+/// A body that stays dead this long past its respawn wait reconnects instead of asking on: the
+/// server never answered the resurrection (a lost packet, a mismatched dead flag) and no number
+/// of retries cures that. The fresh login re-syncs the state and runs the login-dead flow.
+const DEAD_STUCK_MS: u64 = 120_000;
 /// A real player within this many metres is an audience: the bot shows off (life-like movement)
 /// and chats.
 const WATCH_RADIUS: f32 = 150.0;
@@ -1333,6 +1337,12 @@ impl Bot {
         self.file_issue(report);
     }
 
+    /// Whether a body the retries cannot revive has run its course: dead, and the respawn wait
+    /// has been over for [`DEAD_STUCK_MS`] (see `on_tick`).
+    fn dead_stuck(dead: bool, now_ms: u64, respawn_at_ms: u64) -> bool {
+        dead && now_ms >= respawn_at_ms.saturating_add(DEAD_STUCK_MS)
+    }
+
     /// One brain tick: reactions, resurrection, goals, movement. Returns the reason to leave the
     /// loop when the connection should end.
     fn on_tick(&mut self) -> Option<WorldEnd> {
@@ -1344,6 +1354,18 @@ impl Bot {
         self.state.me.pos = self.motion.pos();
         self.state.me.yaw = self.motion.yaw();
 
+        if Bot::dead_stuck(self.state.me.dead, now_ms, self.state.me.respawn_at_ms) {
+            // The retries have run their course (24 asks since the respawn wait passed) and the
+            // body is still there: start over. `run_bot` reconnects a session that ended like a
+            // loss, and a fresh login rebuilds the state from the server's.
+            return Some(WorldEnd::Lost(
+                format!(
+                    "dead for {} s past the respawn wait; the resurrection never came through",
+                    DEAD_STUCK_MS / 1000
+                ),
+                Cause::Stuck("resurrection"),
+            ));
+        }
         if self.state.me.dead && now_ms >= self.state.me.respawn_at_ms && now_ms >= self.next_rez_ms
         {
             self.out.push(cs::resurrect(false));
@@ -1919,6 +1941,19 @@ fn keep_doodad(world: &World, d: &DoodadInfo) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_body_the_retries_cannot_revive_reconnects() {
+        // dead with the respawn wait still running: the retries keep going
+        assert!(!Bot::dead_stuck(true, 10_000, 30_000));
+        // the wait just passed: the retries keep going a while longer
+        assert!(!Bot::dead_stuck(true, 30_000 + DEAD_STUCK_MS - 1, 30_000));
+        // long past it: start over
+        assert!(Bot::dead_stuck(true, 30_000 + DEAD_STUCK_MS, 30_000));
+        assert!(Bot::dead_stuck(true, 200_000, 0));
+        // alive is never stuck
+        assert!(!Bot::dead_stuck(false, 200_000, 30_000));
+    }
 
     #[test]
     fn only_fresh_footprints_count_as_theft_evidence() {

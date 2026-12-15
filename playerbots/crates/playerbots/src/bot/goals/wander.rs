@@ -18,11 +18,15 @@ use crate::bot::manner;
 use crate::bot::motion::{MotionStatus, Pace};
 use crate::bot::pvp::walk::{Walk, Walker};
 
-use super::{jitter_ms, random_point, FailReason, GoalStatus};
+use super::{jitter_ms, level_ok, random_point, FailReason, GoalStatus};
 
 /// Shortest and longest leg in metres.
 const LEG_MIN_M: f32 = 10.0;
 const LEG_MAX_M: f32 = 60.0;
+/// A fair monster this close means the neighbourhood has something to hunt.
+const MOB_RADIUS_M: f32 = 300.0;
+/// A quest of the bot's level this close means the neighbourhood has something to take.
+const QUEST_RADIUS_M: f32 = 1500.0;
 /// Total time of the goal in milliseconds.
 const TOTAL_MS: (u64, u64) = (60_000, 180_000);
 /// Pause between two legs in milliseconds.
@@ -37,6 +41,64 @@ const ARRIVE_M: f32 = 8.0;
 const HANGOUT_MATCH_M: f32 = 2.0;
 /// The longest trip to the place it was sent to, in milliseconds.
 pub const TRAVEL_MAX_MS: u64 = 20 * 60_000;
+
+/// Whether the bot's neighbourhood has nothing of its level to do: no fair monster within
+/// [`MOB_RADIUS_M`] and no quest of its level within [`QUEST_RADIUS_M`]. A bot left strolling in
+/// such a place (a level-1 bot that drifted into a mid-level zone, say) would never leave it on
+/// its own: the stroll's legs are 10 to 60 m and the quest goal cools down after every failure.
+pub(crate) fn barren(ctx: &Ctx<'_>) -> bool {
+    if ctx.state.place.in_instance() {
+        return false;
+    }
+    if fair_mobs_near(ctx, MOB_RADIUS_M) {
+        return false;
+    }
+    !quests_near(ctx, QUEST_RADIUS_M)
+}
+
+/// Whether a monster of the bot's level, hostile to it and of a normal grade, spawns within
+/// `radius` of where the bot stands.
+fn fair_mobs_near(ctx: &Ctx<'_>, radius: f32) -> bool {
+    let [x, y, z] = ctx.pos();
+    let (faction, level) = (ctx.state.me.faction, ctx.state.me.level);
+    let mut found = false;
+    ctx.world
+        .npc_spawns_within(aa_world::Vec3::new(x, y, z), radius, |template, _| {
+            if found {
+                return;
+            }
+            if let Some(t) = ctx.world.npc(template) {
+                found = t.grade <= 1
+                    && level_ok(level, t.level)
+                    && ctx.world.relation(faction, t.faction_id) == aa_world::Relation::Hostile;
+            }
+        });
+    found
+}
+
+/// Whether the atlas holds a giver of a quest of the bot's level within `radius`. The atlas only
+/// holds quests some bot can do; whether this bot did or may take one now the quest goal judges —
+/// here a giver of the right level is enough to stay.
+fn quests_near(ctx: &Ctx<'_>, radius: f32) -> bool {
+    let (level, x0, y0) = (ctx.state.me.level, ctx.pos()[0], ctx.pos()[1]);
+    let atlas = super::quest::atlas(ctx.world);
+    atlas.points().iter().any(|p| {
+        p.level <= level.saturating_add(1)
+            && !ctx.world.zone_closed(p.zone)
+            && (p.x - x0).hypot(p.y - y0) <= radius
+    })
+}
+
+/// Where a stroll drifts to: the place the quest goal would plan a trip to when the neighbourhood
+/// is barren (`barren`), else nowhere. A `None` plan keeps the plain stroll — walking somewhere is
+/// still better than standing still.
+pub(crate) fn drift_target(barren: bool, plan: Option<(f32, f32)>) -> Option<[f32; 2]> {
+    if barren {
+        plan.map(|(x, y)| [x, y])
+    } else {
+        None
+    }
+}
 
 /// A friendly market reachable on an ordinary outing.
 pub fn settlement_market(ctx: &Ctx<'_>) -> Option<[f32; 2]> {
@@ -195,6 +257,15 @@ impl Wander {
         } else if let Some(target) = self.target.filter(|_| ctx.cfg.behavior.settlement_visits) {
             self.rest_at_target = is_settlement_hangout(ctx, target);
         }
+        // A stroll in a place without anything of the bot's level (a level-1 bot in a mid-level
+        // zone, a zone the bot out-levelled) drifts towards the nearest place with work, the one
+        // the quest goal would plan a trip to.
+        if self.target.is_none() {
+            let plan = super::quest::plan_target(ctx).map(|d| (d.x, d.y));
+            if let Some(t) = drift_target(barren(ctx), plan) {
+                self.target = Some(t);
+            }
+        }
         self.home = ctx.pos();
         self.end_ms = ctx.now_ms + jitter_ms(ctx.rng, TOTAL_MS.0, TOTAL_MS.1);
         self.pause_until_ms = ctx.now_ms + jitter_ms(ctx.rng, 500, 3_000);
@@ -324,6 +395,20 @@ impl Wander {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_barren_stroll_drifts_to_the_planned_place() {
+        // nothing of the bot's level around, a place with work known: drift there
+        assert_eq!(
+            drift_target(true, Some((100.5, 200.25))),
+            Some([100.5, 200.25])
+        );
+        // nothing around and nowhere known: the plain stroll
+        assert_eq!(drift_target(true, None), None);
+        // mobs or quests of the right level nearby: stay where the bot is
+        assert_eq!(drift_target(false, Some((1.0, 2.0))), None);
+        assert_eq!(drift_target(false, None), None);
+    }
 
     #[test]
     fn a_place_to_go_to_comes_from_the_arguments() {
