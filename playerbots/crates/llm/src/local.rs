@@ -488,6 +488,13 @@ struct Server {
     child: tokio::process::Child,
 }
 
+impl Server {
+    /// Whether the process is still running (`false`: it exited on its own).
+    fn alive(&mut self) -> bool {
+        self.child.try_wait().map_or(true, |state| state.is_none())
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         // best effort: the child is ours, kill it whatever the runtime state
@@ -509,6 +516,12 @@ impl LocalHandle {
     /// Stops the server (idempotent).
     pub async fn stop(&self) {
         *self.server.lock().await = None;
+    }
+
+    /// Whether the server process is still running.
+    async fn process_alive(&self) -> bool {
+        let mut guard = self.server.lock().await;
+        guard.as_mut().is_some_and(|s| s.alive())
     }
 }
 
@@ -612,11 +625,26 @@ async fn spawn_server(
     Ok(Server { child })
 }
 
+/// How long a single health request may take. Without it a server that bound the port but does
+/// not accept connections yet would block the check forever (the TCP connect succeeds in the
+/// listen backlog, the answer never comes): the start timeout would never fire and the hung
+/// server would sit there with the model in VRAM for good.
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The HTTP client of the health checks: short timeout, no redirects, nothing else.
+fn health_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(HEALTH_TIMEOUT)
+        .build()
+        .expect("a plain reqwest client")
+}
+
 /// Waits until `GET /health` says `ok`.
 pub async fn wait_healthy(port: u16, timeout_secs: u64) -> anyhow::Result<()> {
+    let client = health_client();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
     loop {
-        if healthy(port).await {
+        if healthy(&client, port).await {
             return Ok(());
         }
         if tokio::time::Instant::now() >= deadline {
@@ -628,9 +656,9 @@ pub async fn wait_healthy(port: u16, timeout_secs: u64) -> anyhow::Result<()> {
     }
 }
 
-async fn healthy(port: u16) -> bool {
+async fn healthy(client: &reqwest::Client, port: u16) -> bool {
     let url = format!("http://127.0.0.1:{port}/health");
-    match reqwest::get(&url).await {
+    match client.get(&url).send().await {
         Ok(resp) => resp.status().is_success(),
         Err(_) => false,
     }
@@ -657,19 +685,72 @@ async fn restart(
 /// follows the pressure (`rich` → `tight` → `minimal`); if the memory stays critical the server
 /// restarts on the CPU (the model runs there slowly, but it runs). Stopped by dropping
 /// `handle`'s second reference or the `cancel` token.
+/// Health checks without an answer after which a silent server counts as hung and is restarted.
+/// Two checks: one lost answer can be a slow machine, two in a row never recover on their own.
+const HUNG_POLLS: u32 = 2;
+
 pub async fn monitor(
     mut handle: Arc<LocalHandle>,
     cfg: LlmConfig,
     cancel: tokio_util::sync::CancellationToken,
 ) {
     let poll_secs = cfg.local_poll_secs.max(1) as u64;
+    let client = health_client();
     let mut critical: u32 = 0;
     let mut cpu = false;
     let mut shrunk = false;
+    let mut down: u32 = 0;
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return,
             _ = tokio::time::sleep(Duration::from_secs(poll_secs)) => {}
+        }
+        // The health watch: a server that stopped answering (hung, crashed, killed by something
+        // else) never recovers on its own, and the client cannot tell a hang from silence — the
+        // bots just fall back to their canned lines. Kill it and start it again, demoting to the
+        // CPU when the same sizing will not come up. The INFO lines tell the owner where the LLM
+        // stands (see `main`: they reach the console and the log file).
+        let up = handle.process_alive().await && healthy(&client, handle.port).await;
+        if up {
+            if down > 0 {
+                tracing::info!("the local LLM answers again");
+                down = 0;
+            }
+        } else {
+            down += 1;
+            if down == 1 {
+                tracing::info!(
+                    port = handle.port,
+                    "the local LLM is not answering; the bots use their canned lines meanwhile"
+                );
+            } else if down >= HUNG_POLLS {
+                down = 0;
+                let (sizing, cache) = (handle.sizing, handle.cache);
+                let handle = Arc::get_mut(&mut handle)
+                    .expect("the monitor owns the only reference to the local server handle");
+                tracing::warn!(
+                    port = handle.port,
+                    "the local LLM has been silent for {HUNG_POLLS} checks; restarting it"
+                );
+                if restart(&mut *handle, sizing, cfg.local_threads, cache)
+                    .await
+                    .is_ok()
+                {
+                    tracing::info!("the local LLM is ready again");
+                } else {
+                    // the same sizing did not come up: once on the CPU before giving up
+                    let s = Sizing {
+                        gpu_layers: 0,
+                        context: (sizing.context / 2).max(512),
+                    };
+                    if restart(&mut *handle, s, cfg.local_threads, cache).await.is_ok() {
+                        cpu = true;
+                        tracing::info!("the local LLM is ready again, on the CPU");
+                    } else {
+                        tracing::warn!("the local LLM could not be restarted; the bots run without it until a later check succeeds");
+                    }
+                }
+            }
         }
         let Some((total, used)) = vram_mib() else {
             // no GPU to watch (or the tool vanished): a rich budget on the CPU server

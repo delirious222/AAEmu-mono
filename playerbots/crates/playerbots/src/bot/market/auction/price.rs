@@ -199,6 +199,9 @@ pub enum Why {
     Bargain,
     /// A recent record of completed sales supports buying it for resale.
     Resale,
+    /// A piece of gear the bot would rather wear than what it has on (see
+    /// `goals::auction::gear_upgrade_of`).
+    Gear,
     /// The bot can use the item and the lot costs no more than a shop would.
     Useful,
 }
