@@ -110,6 +110,25 @@ The one exception that is not a GM command: `/joinsiege` is sent as the real `CS
 like any player's client would.
 Bots also decline trade requests from real players unless `behavior.trade_with_players` is on.
 
+## Anti-idle: drifting and reviving
+
+Two ways a bot used to get stuck, both cured:
+
+* **A level-1 bot in a zone too big for it.** The quest goal fails and cools down (60 s) in a
+  zone whose quests are all above `level + 1`, the grind goal finds no fair monster within its
+  spawn-search radius, and the wander goal strolls in 10-60 m legs forever. Now a stroll that
+  starts in a barren neighbourhood — no fair monster within 300 m and no giver of a quest of the
+  bot's level within 1500 m (`wander::barren`) — drifts to the place the quest goal would plan a
+  trip to (`quest::plan_target`: the next story quest, else the best zone, else fair monsters),
+  and walks there with the ordinary travel legs. The grind goal also looks 250 m for monster
+  spawns instead of 160 m: the Harani starting area keeps its nearest fair monsters 170 m from
+  the spawn.
+* **A body that stays dead.** The bot asks for the temple resurrection every 5 s once the
+  respawn wait is over. When it has been dead 120 s past that wait anyway (a lost packet, a
+  mismatched dead flag — the server answers nothing), the bot ends the session on purpose
+  (`Cause::Stuck("resurrection")`, severity low) and reconnects: the fresh login rebuilds the
+  state from the server's and runs the login-dead flow.
+
 ## Quest progression (`goals/quest/progress.rs`, `aa-world::quest_atlas`)
 
 Kills and NPC reach follow the server. The server credits a kill to the player that tagged the
@@ -378,11 +397,17 @@ answer `--version`, which skips the LM Studio wrappers that only run inside thei
   `model + headroom` fits into `free - local_reserve_mib`, a fraction when it does not, CPU
   when nothing usable is left) and the context (at most `local_max_context`, shrunk to what the
   KV cache can afford, never below 512).
+- The KV cache is quantized by default: `local_cache_k`/`local_cache_v` (`f16`, `q8_0` — the
+  default — or `q4_0`, passed to llama.cpp as `--cache-type-k/--cache-type-v`). A quantized
+  cache costs about half (q8_0) or a quarter (q4_0) of the f16 memory per token, and the sizing
+  reads the real cost, so the context gained is actually allocated.
 - `local::monitor` (a task) polls the memory every `local_poll_secs`. The prompt budget drops
   `rich (6000 chars) → tight (2800) → minimal (1200)` as the free memory closes on the reserve;
-  after three critical polls in a row the server restarts **on the CPU** (half the context) and
-  moves back when there is room again. A failed restart is not fatal: the requests fail and the
-  bots fall back to their canned lines until the memory frees up.
+  before touching the context, the cache ladder descends `f16 → q8_0 → q4_0` (a restart with the
+  same sizing, cheaper KV); when both sides are already q4_0 the context halves (once); after
+  three critical polls in a row the server restarts **on the CPU** (half the context) and moves
+  back when there is room again. A failed restart is not fatal: the requests fail and the bots
+  fall back to their canned lines until the memory frees up.
 
 **Per-bot dynamic context** (`[llm] bot_context`, default on): every request is built from what
 this one bot is — `pb_llm::BotContext` rendered by the bot side (`social::llm_context_of`) from
@@ -397,7 +422,7 @@ the bot's strongest traits too, and its situation text is cut to the budget the 
 | Part | Where | What |
 | --- | --- | --- |
 | `LocalHandle`, `ensure`, `find_server`, `spawn_server`, `wait_healthy` | pb-llm `local.rs` | The child server: discover the binary, size it, start it, wait for `/health`; the handle kills the child on drop, the port never changes. |
-| `vram_mib`, `gguf_info`, `sizing` | pb-llm `local.rs` | The measurements and the pure sizing decision (tested without a GPU). |
+| `vram_mib`, `gguf_info`, `sizing`, `CacheType` | pb-llm `local.rs` | The measurements, the KV cost per token per cache type, and the pure sizing decision (tested without a GPU). |
 | `monitor`, `restart` | pb-llm `local.rs` | The watchdog: budget ladder, CPU demotion after three critical polls, GPU return. |
 | `PROMPT_CAP`, `set_prompt_budget`, `activity_budget` | pb-llm `botctx.rs` | The process-wide prompt budget the monitor writes and the client applies. |
 | `BotContext::render` | pb-llm `botctx.rs` | The per-bot context block, degrading by budget (places → notes → surroundings). |

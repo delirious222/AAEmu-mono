@@ -637,6 +637,13 @@ local_port = 0
 local_gpu_layers = 0
 # Upper bound of the model context (KV cache included); the effective one may be lower.
 local_max_context = 4096
+# KV cache quantization, one value per side (`f16`, `q8_0`, `q4_0` — case-insensitive, the
+# default is `q8_0` on both sides). A quantized cache costs half (q8_0) or a quarter (q4_0) of
+# the f16 memory per token, so the same VRAM buys nearly twice (or four times) the context for
+# a small quality loss. When the VRAM tightens the ladder is: quantize the cache
+# (f16 → q8_0 → q4_0), then halve the context, then move to the CPU.
+local_cache_k = "q8_0"
+local_cache_v = "q8_0"
 # VRAM the bots never touch, in MiB — the game client and the desktop come first.
 local_reserve_mib = 4096
 # Seconds between two VRAM checks (0 = no monitoring); after three tight checks in a row the

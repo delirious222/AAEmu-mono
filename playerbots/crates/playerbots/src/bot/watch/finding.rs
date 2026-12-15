@@ -610,6 +610,9 @@ pub fn fault_report(fault: Fault, why: &str) -> IssueReport {
         }
         Cause::ConnectFailed => format!("The bot could not connect to the server ({why})"),
         Cause::Protocol => format!("The server broke the protocol ({why})"),
+        Cause::Stuck(what) => {
+            format!("The bot gave up waiting: {what} ({why})")
+        }
     };
     let area = match fault.phase {
         Phase::Login => AREA_LOGIN,
