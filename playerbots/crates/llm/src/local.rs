@@ -74,11 +74,12 @@ pub struct GgufInfo {
 }
 
 impl GgufInfo {
-    /// The KV cache of one context token, in bytes (K and V, f16): `2 · layers · kv_heads ·
-    /// head_dim · 2`. `head_dim = embedding_length / heads`.
-    pub fn kv_bytes_per_token(&self) -> u64 {
+    /// The KV cache of one context token, in bytes for **one side** (K or V) at f16:
+    /// `layers · kv_heads · head_dim · 2`. `head_dim = embedding_length / heads`. Both sides
+    /// cost the same at f16; the quantization factors apply per side (see [`CacheType`]).
+    pub fn kv_bytes_per_token_side(&self) -> u64 {
         if self.block_count == 0 || self.head_count == 0 || self.embedding_length == 0 {
-            return KV_BYTES_PER_TOKEN_FALLBACK;
+            return KV_BYTES_PER_TOKEN_FALLBACK / 2;
         }
         let kv_heads = u64::from(if self.head_count_kv == 0 {
             self.head_count
@@ -86,7 +87,67 @@ impl GgufInfo {
             self.head_count_kv
         });
         let head_dim = u64::from(self.embedding_length) / u64::from(self.head_count);
-        2 * u64::from(self.block_count) * kv_heads * head_dim * 2
+        u64::from(self.block_count) * kv_heads * head_dim * 2
+    }
+
+    /// The KV cache of one context token, both sides, in the given cache types.
+    pub fn kv_bytes_per_token(&self, k: CacheType, v: CacheType) -> u64 {
+        let side = self.kv_bytes_per_token_side();
+        (side as f64 * k.factor()) as u64 + (side as f64 * v.factor()) as u64
+    }
+}
+
+/// The quantization of one side of the KV cache. A quantized cache trades a little quality for
+/// memory: q8_0 costs about half of f16, q4_0 about a quarter, so the same VRAM buys twice or
+/// four times the context.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CacheType {
+    /// 16-bit float, the llama.cpp default, the best quality.
+    F16,
+    /// 8-bit quantized (about 0.53× the f16 memory): the default here.
+    #[default]
+    Q8_0,
+    /// 4-bit quantized (about 0.28× f16): the last rung before the context shrinks.
+    Q4_0,
+}
+
+impl CacheType {
+    /// The name llama.cpp's `--cache-type-k`/`--cache-type-v` expect.
+    pub fn name(self) -> &'static str {
+        match self {
+            CacheType::F16 => "f16",
+            CacheType::Q8_0 => "q8_0",
+            CacheType::Q4_0 => "q4_0",
+        }
+    }
+
+    /// The memory of one cached element, as a factor of f16 (2 bytes): the block scales
+    /// (34 bytes per 32 elements for q8_0, 18 for q4_0).
+    pub fn factor(self) -> f64 {
+        match self {
+            CacheType::F16 => 1.0,
+            CacheType::Q8_0 => 34.0 / 32.0 / 2.0,
+            CacheType::Q4_0 => 18.0 / 32.0 / 2.0,
+        }
+    }
+
+    /// The next rung down the degradation ladder, if any.
+    pub fn lower(self) -> Option<CacheType> {
+        match self {
+            CacheType::F16 => Some(CacheType::Q8_0),
+            CacheType::Q8_0 => Some(CacheType::Q4_0),
+            CacheType::Q4_0 => None,
+        }
+    }
+
+    /// Parses a config value (`f16`, `q8_0`, `q4_0`; case-insensitive). Anything else is the
+    /// default (`q8_0`), so a typo degrades gracefully instead of refusing to start.
+    pub fn parse(text: &str) -> CacheType {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "f16" | "fp16" => CacheType::F16,
+            "q4_0" | "q4" => CacheType::Q4_0,
+            _ => CacheType::Q8_0,
+        }
     }
 }
 
@@ -408,8 +469,19 @@ pub struct LocalHandle {
     pub port: u16,
     /// The sizing the server started with.
     pub sizing: Sizing,
-    /// The KV cache of one token, in bytes (from the GGUF header).
-    pub kv_per_token: u64,
+    /// The KV cache of one context token for **one side** at f16, in bytes (from the GGUF
+    /// header); the current cache types decide the total.
+    pub kv_side_f16: u64,
+    /// The KV cache quantization in use (the monitor degrades it under pressure).
+    pub cache: (CacheType, CacheType),
+}
+
+impl LocalHandle {
+    /// The KV cache of one context token, both sides, at the current cache types.
+    pub fn kv_per_token(&self) -> u64 {
+        (self.kv_side_f16 as f64 * self.cache.0.factor()) as u64
+            + (self.kv_side_f16 as f64 * self.cache.1.factor()) as u64
+    }
 }
 
 struct Server {
@@ -451,12 +523,16 @@ pub async fn ensure(cfg: &LlmConfig) -> anyhow::Result<Option<LocalHandle>> {
         .with_context(|| format!("reading the model file {}", gguf.display()))?
         .len();
     let info = gguf_info(&gguf).unwrap_or_default();
-    let kv_per_token = info.kv_bytes_per_token();
+    let cache = (
+        CacheType::parse(&cfg.local_cache_k),
+        CacheType::parse(&cfg.local_cache_v),
+    );
+    let kv_side_f16 = info.kv_bytes_per_token_side();
     let layers_total = info.block_count.max(1);
     let free = vram_mib().map(|(total, used)| total.saturating_sub(used));
     let s = sizing(
         model_bytes,
-        kv_per_token,
+        info.kv_bytes_per_token(cache.0, cache.1),
         layers_total,
         free,
         cfg.local_reserve_mib,
@@ -465,7 +541,7 @@ pub async fn ensure(cfg: &LlmConfig) -> anyhow::Result<Option<LocalHandle>> {
     );
     let exe = find_server(cfg).await?;
     let port = pick_port(cfg.local_port);
-    let server = spawn_server(&exe, &gguf, port, &s, cfg.local_threads).await?;
+    let server = spawn_server(&exe, &gguf, port, &s, cfg.local_threads, cache).await?;
     wait_healthy(port, cfg.local_start_timeout_secs.max(5) as u64).await?;
     tracing::info!(
         exe = %exe.display(),
@@ -473,6 +549,7 @@ pub async fn ensure(cfg: &LlmConfig) -> anyhow::Result<Option<LocalHandle>> {
         port,
         gpu_layers = if s.gpu_layers == u32::MAX { layers_total } else { s.gpu_layers },
         context = s.context,
+        cache = format!("{}/{}", cache.0.name(), cache.1.name()),
         free_mib = free.unwrap_or(0),
         "local LLM server up"
     );
@@ -482,7 +559,8 @@ pub async fn ensure(cfg: &LlmConfig) -> anyhow::Result<Option<LocalHandle>> {
         gguf,
         port,
         sizing: s,
-        kv_per_token,
+        kv_side_f16,
+        cache,
     }))
 }
 
@@ -503,6 +581,7 @@ async fn spawn_server(
     port: u16,
     s: &Sizing,
     threads: u32,
+    cache: (CacheType, CacheType),
 ) -> anyhow::Result<Server> {
     let ngl = if s.gpu_layers == u32::MAX {
         999
@@ -525,6 +604,8 @@ async fn spawn_server(
     if threads > 0 {
         cmd.arg("--threads").arg(threads.to_string());
     }
+    cmd.arg("--cache-type-k").arg(cache.0.name());
+    cmd.arg("--cache-type-v").arg(cache.1.name());
     let child = cmd
         .spawn()
         .with_context(|| format!("starting {}", exe.display()))?;
@@ -556,10 +637,16 @@ async fn healthy(port: u16) -> bool {
 }
 
 /// (re)starts the server of `handle` with the given sizing; the port never changes.
-async fn restart(handle: &LocalHandle, s: Sizing, threads: u32) -> anyhow::Result<()> {
+async fn restart(
+    handle: &mut LocalHandle,
+    s: Sizing,
+    threads: u32,
+    cache: (CacheType, CacheType),
+) -> anyhow::Result<()> {
     let mut guard = handle.server.lock().await;
     *guard = None; // stops the old one, if any
-    let server = spawn_server(&handle.exe, &handle.gguf, handle.port, &s, threads).await?;
+    let server = spawn_server(&handle.exe, &handle.gguf, handle.port, &s, threads, cache).await?;
+    handle.cache = cache;
     drop(guard);
     wait_healthy(handle.port, 60).await?;
     *handle.server.lock().await = Some(server);
@@ -571,13 +658,14 @@ async fn restart(handle: &LocalHandle, s: Sizing, threads: u32) -> anyhow::Resul
 /// restarts on the CPU (the model runs there slowly, but it runs). Stopped by dropping
 /// `handle`'s second reference or the `cancel` token.
 pub async fn monitor(
-    handle: Arc<LocalHandle>,
+    mut handle: Arc<LocalHandle>,
     cfg: LlmConfig,
     cancel: tokio_util::sync::CancellationToken,
 ) {
     let poll_secs = cfg.local_poll_secs.max(1) as u64;
     let mut critical: u32 = 0;
     let mut cpu = false;
+    let mut shrunk = false;
     loop {
         tokio::select! {
             _ = cancel.cancelled() => return,
@@ -595,7 +683,7 @@ pub async fn monitor(
                 .map(|m| (m.len() / 1024 / 1024) as u32)
                 .unwrap_or(0);
             (model_mib as f64 * LOAD_HEADROOM) as u32
-                + ((handle.sizing.context as u64 * handle.kv_per_token) / 1024 / 1024) as u32
+                + ((handle.sizing.context as u64 * handle.kv_per_token()) / 1024 / 1024) as u32
         };
         let budget = if free.saturating_sub(reserve) >= need {
             critical = 0;
@@ -608,35 +696,86 @@ pub async fn monitor(
             crate::botctx::BUDGET_MINIMAL
         };
         crate::botctx::set_prompt_budget(budget);
-        if critical >= CRITICAL_POLLS && !cpu {
-            // the owner's applications need the GPU back: demote to the CPU, half the context
-            let s = Sizing {
-                gpu_layers: 0,
-                context: (handle.sizing.context / 2).max(512),
-            };
-            tracing::warn!(
-                free_mib = free,
-                need_mib = need,
-                reserve_mib = reserve,
-                "GPU memory stayed tight; the local LLM moves to the CPU (the prompts shorten too)"
-            );
-            if restart(&handle, s, cfg.local_threads).await.is_ok() {
-                cpu = true;
+        if critical < CRITICAL_POLLS {
+            continue;
+        }
+        critical = 0;
+        // The owner's applications need the memory back. The ladder gives up quality before
+        // capability: first the KV cache quantizes down (q8_0 → q4_0), then the context halves,
+        // and only then the model finishes on the CPU.
+        let handle = Arc::get_mut(&mut handle)
+            .expect("the monitor owns the only reference to the local server handle");
+        if !cpu {
+            let lower = || (handle.cache.0.lower(), handle.cache.1.lower());
+            let (k, v) = lower();
+            if k.is_some() || v.is_some() {
+                let next = (k.unwrap_or(handle.cache.0), v.unwrap_or(handle.cache.1));
+                tracing::warn!(
+                    free_mib = free,
+                    need_mib = need,
+                    "GPU memory stayed tight; the KV cache quantizes to {}/{} before anything else gives",
+                    next.0.name(),
+                    next.1.name()
+                );
+                let sizing = handle.sizing;
+                if restart(&mut *handle, sizing, cfg.local_threads, next)
+                    .await
+                    .is_err()
+                {
+                    tracing::warn!("the restart with the quantized cache failed; the bots fall back to their canned lines until the memory frees up");
+                }
+            } else if !shrunk && handle.sizing.context > 1024 {
+                let s = Sizing {
+                    gpu_layers: handle.sizing.gpu_layers,
+                    context: (handle.sizing.context / 2).max(512),
+                };
+                tracing::warn!(
+                    free_mib = free,
+                    need_mib = need,
+                    "the KV cache cannot quantize further; the context halves to {}",
+                    s.context
+                );
+                let cache = handle.cache;
+                if restart(&mut *handle, s, cfg.local_threads, cache)
+                    .await
+                    .is_ok()
+                {
+                    shrunk = true;
+                }
             } else {
-                tracing::warn!("the CPU restart failed too; the bots fall back to their canned lines until the memory frees up");
-                critical = 0; // try again after the next stretch of polls
+                let s = Sizing {
+                    gpu_layers: 0,
+                    context: (handle.sizing.context / 2).max(512),
+                };
+                tracing::warn!(
+                    free_mib = free,
+                    need_mib = need,
+                    reserve_mib = reserve,
+                    "no GPU memory to yield any more; the local LLM moves to the CPU"
+                );
+                let cache = handle.cache;
+                if restart(&mut *handle, s, cfg.local_threads, cache)
+                    .await
+                    .is_ok()
+                {
+                    cpu = true;
+                } else {
+                    tracing::warn!("the CPU restart failed too; the bots fall back to their canned lines until the memory frees up");
+                }
             }
-        } else if cpu && free.saturating_sub(reserve) >= need + need / 2 {
-            // plenty of room again: back onto the GPU
+        } else if free.saturating_sub(reserve) >= need + need / 2 {
+            // plenty of room again: back onto the GPU at the original sizing
             tracing::info!(
                 free_mib = free,
                 "the GPU has room again; the local LLM moves back"
             );
-            if restart(&handle, handle.sizing, cfg.local_threads)
+            let (sizing, cache) = (handle.sizing, handle.cache);
+            if restart(&mut *handle, sizing, cfg.local_threads, cache)
                 .await
                 .is_ok()
             {
                 cpu = false;
+                shrunk = false;
             }
         }
     }
@@ -647,19 +786,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn kv_per_token_falls_back_without_header_numbers() {
+    fn kv_per_token_follows_the_header_and_the_cache_types() {
         assert_eq!(
-            GgufInfo::default().kv_bytes_per_token(),
+            GgufInfo::default().kv_bytes_per_token(CacheType::F16, CacheType::F16),
             KV_BYTES_PER_TOKEN_FALLBACK
         );
-        // a 3B-ish model: 26 blocks, 8 kv heads of 128, f16 → 2·26·8·128·2 = 106 496 B/token
+        // a 3B-ish model: 26 blocks, 8 kv heads of 128 → one f16 side is 26·8·128·2 = 53 248 B
         let g = GgufInfo {
             block_count: 26,
             head_count_kv: 8,
             head_count: 32,
             embedding_length: 4096,
         };
-        assert_eq!(g.kv_bytes_per_token(), 2 * 26 * 8 * 128 * 2);
+        let side = g.kv_bytes_per_token_side();
+        assert_eq!(side, 26 * 8 * 128 * 2);
+        // f16 both sides: two of those; a quantized cache is per side, so both q8_0 sides cost
+        // about one f16 side more (0.53+0.53 ≈ 1.06) and both q4_0 sides cost about half
+        assert_eq!(
+            g.kv_bytes_per_token(CacheType::F16, CacheType::F16),
+            2 * side
+        );
+        let q8 = g.kv_bytes_per_token(CacheType::Q8_0, CacheType::Q8_0);
+        assert!(q8 > side && q8 < side * 3 / 2, "{q8} vs side {side}");
+        let q4 = g.kv_bytes_per_token(CacheType::Q4_0, CacheType::Q4_0);
+        assert!(q4 > side / 2 && q4 < side, "{q4} vs side {side}");
+        // the sides quantize independently: an f16 side plus a q4_0 side
+        assert_eq!(
+            g.kv_bytes_per_token(CacheType::F16, CacheType::Q4_0),
+            side + (side as f64 * 18.0 / 32.0 / 2.0) as u64
+        );
         // a model without GQA (kv heads 0): the full head count
         let g = GgufInfo {
             block_count: 1,
@@ -667,7 +822,28 @@ mod tests {
             head_count: 4,
             embedding_length: 512,
         };
-        assert_eq!(g.kv_bytes_per_token(), 2 * 4 * 128 * 2);
+        assert_eq!(
+            g.kv_bytes_per_token(CacheType::F16, CacheType::F16),
+            2 * 4 * 128 * 2
+        );
+    }
+
+    #[test]
+    fn the_cache_ladder_descends_and_parses() {
+        assert_eq!(
+            CacheType::default(),
+            CacheType::Q8_0,
+            "the owner wants q8_0"
+        );
+        assert_eq!(CacheType::F16.lower(), Some(CacheType::Q8_0));
+        assert_eq!(CacheType::Q8_0.lower(), Some(CacheType::Q4_0));
+        assert_eq!(CacheType::Q4_0.lower(), None);
+        assert_eq!(CacheType::parse("f16"), CacheType::F16);
+        assert_eq!(CacheType::parse("fp16"), CacheType::F16);
+        assert_eq!(CacheType::parse(" Q8_0 "), CacheType::Q8_0);
+        assert_eq!(CacheType::parse("q4_0"), CacheType::Q4_0);
+        assert_eq!(CacheType::parse("nonsense"), CacheType::Q8_0);
+        assert_eq!(CacheType::F16.name(), "f16");
     }
 
     #[test]

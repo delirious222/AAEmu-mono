@@ -25,8 +25,10 @@ use super::{jitter_ms, level_ok, random_point, walkable, FailReason, GoalStatus}
 const TOTAL_MS: (u64, u64) = (180_000, 480_000);
 /// Monsters further away than this (metres) are not considered when in view.
 const VIEW_RADIUS: f32 = 70.0;
-/// How far to look for spawns when nothing is in view.
-const SPAWN_RADIUS: f32 = 160.0;
+/// How far to look for spawns when nothing is in view. A bit past the eye: the Harani starting
+/// area (Arcum Iris) keeps its nearest fair monsters more than 170 m from the spawn, and a bot
+/// that gives up at 160 m never hunts anything there.
+const SPAWN_RADIUS: f32 = 250.0;
 /// Spawns closer than this are in view already; if nothing is there, they are empty.
 const SPAWN_MIN_M: f32 = 12.0;
 /// The bot stops this far from a spawn so the monster sees it come.

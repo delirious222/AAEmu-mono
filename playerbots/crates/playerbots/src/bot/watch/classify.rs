@@ -150,6 +150,9 @@ pub enum Cause {
     ConnectFailed,
     /// A packet or frame that does not follow the protocol.
     Protocol,
+    /// The bot gave up waiting on its own (a body the server never revived, say) and reconnects
+    /// to start over; the text names what it was waiting for.
+    Stuck(&'static str),
 }
 
 /// A connection problem: the phase and the cause.
@@ -257,6 +260,12 @@ impl Fault {
                 "reason=protocol".into(),
                 Suspect::Unknown,
                 Severity::Medium,
+            ),
+            Stuck(what) => (
+                IssueKind::UnexpectedDisconnect,
+                format!("reason=stuck({what})"),
+                Suspect::Unknown,
+                Severity::Low,
             ),
         };
         ConnVerdict {
@@ -671,6 +680,29 @@ pub fn trade_fault(
 mod tests {
     use super::*;
     use skill_result::*;
+
+    #[test]
+    fn a_stuck_bot_reports_a_small_problem_of_its_own() {
+        let v = Fault {
+            phase: Phase::World,
+            cause: Cause::Stuck("resurrection"),
+        }
+        .verdict();
+        assert_eq!(v.key, "phase=world reason=stuck(resurrection)");
+        assert_eq!(v.severity, Severity::Low);
+        let t = crate::bot::watch::finding::fault_report(
+            Fault {
+                phase: Phase::World,
+                cause: Cause::Stuck("resurrection"),
+            },
+            "dead for 120 s past the respawn wait",
+        );
+        assert!(
+            t.title.contains("gave up waiting: resurrection"),
+            "{}",
+            t.title
+        );
+    }
 
     #[test]
     fn the_servers_ordinary_warnings_about_a_character_are_not_findings() {

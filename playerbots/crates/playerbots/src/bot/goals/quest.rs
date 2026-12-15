@@ -560,8 +560,9 @@ fn with_eligibility<R>(
 }
 
 /// Where to go when no quest is near: the giver of the next story quest, else the best zone, else
-/// monsters of the bot's level. See [`progress`].
-fn plan_target(ctx: &Ctx<'_>) -> Option<Dest> {
+/// monsters of the bot's level. See [`progress`]. The wander goal drifts to the same place when a
+/// strolling bot has nothing of its level around (see `wander::drift`).
+pub(crate) fn plan_target(ctx: &Ctx<'_>) -> Option<Dest> {
     let world = ctx.world;
     let state = &*ctx.state;
     let now = ctx.now_ms;

@@ -333,7 +333,7 @@ async fn run(
     // owner — and dies with us (the handle kills the child on drop). A failure never stops the
     // bots: they keep their canned lines and their own scoring.
     let mut llm_cfg = cfg.llm.clone();
-    let local_llm = match pb_llm::local::ensure(&cfg.llm).await {
+    let mut local_llm = match pb_llm::local::ensure(&cfg.llm).await {
         Ok(Some(handle)) => {
             llm_cfg.base_url = handle.base_url();
             Some(Arc::new(handle))
@@ -372,10 +372,11 @@ async fn run(
     let issue_tasks = hub.start_issues();
 
     let cancel = CancellationToken::new();
-    if let Some(handle) = &local_llm {
-        // the VRAM watchdog: the owner's game client has priority over the model's memory
+    if let Some(handle) = local_llm.take() {
+        // the VRAM watchdog: the owner's game client has priority over the model's memory. The
+        // handle moves into it: it owns the server, and the child dies when the token cancels.
         tokio::spawn(pb_llm::local::monitor(
-            Arc::clone(handle),
+            handle,
             cfg.llm.clone(),
             cancel.clone(),
         ));
