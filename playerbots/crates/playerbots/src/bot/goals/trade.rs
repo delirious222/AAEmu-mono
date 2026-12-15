@@ -1208,8 +1208,28 @@ pub enum Reply {
     Expire,
 }
 
-/// The decision behind [`unsolicited`]: a request is accepted when the bot is idle (no goal, or
-/// walking around or resting), not fighting, alive, and trading has a weight above 0.
+/// The goals a trade may not interrupt: a bot in one of them cannot step aside to trade (it is
+/// mid-voyage, in an instance, in a fight its side counts on, or bound to a party). Every other
+/// goal yields: the brain ends it, trades, and the picker starts it again after.
+fn critical(running: Option<GoalKind>) -> bool {
+    matches!(
+        running,
+        Some(
+            GoalKind::Dungeon
+                | GoalKind::Sail
+                | GoalKind::Siege
+                | GoalKind::Warzone
+                | GoalKind::Gank
+                | GoalKind::Companion
+                | GoalKind::FieldParty
+        )
+    )
+}
+
+/// The decision behind [`unsolicited`]: a request is accepted when the bot is not fighting, alive,
+/// and trading has a weight above 0 — during a non-critical goal too (it pauses for the trade and
+/// is picked again after; see [`critical`]). A request during a critical goal is declined, and the
+/// caller answers the requester in chat instead of leaving a mute refusal.
 pub fn decide(
     running: Option<GoalKind>,
     weight: f32,
@@ -1224,11 +1244,7 @@ pub fn decide(
     if age_ms > INVITE_TTL_MS {
         return Reply::Expire;
     }
-    let idle = matches!(
-        running,
-        None | Some(GoalKind::Wander) | Some(GoalKind::Rest)
-    );
-    if idle && !combat_busy && !dead && !disabled && weight > 0.0 {
+    if !combat_busy && !dead && !disabled && weight > 0.0 && !critical(running) {
         Reply::Accept
     } else {
         Reply::Decline
@@ -1277,6 +1293,25 @@ pub fn unsolicited(
         }
         Reply::Accept => true,
         Reply::Decline => {
+            // A busy goal owes the requester a word, not a mute refusal (only the critical goals
+            // and a fight land here: the rest accepted above). The picker restarts the interrupted
+            // goal after the trade, so a declined request during a plain goal needs no memory.
+            if critical(running) || ctx.combat.busy() {
+                let who = ctx
+                    .state
+                    .units
+                    .get(&obj)
+                    .and_then(|u| u.name.as_deref())
+                    .unwrap_or("");
+                let line = if who.is_empty() {
+                    "I am busy right now, find me a bit later for a trade".to_owned()
+                } else {
+                    format!("{who}, I am busy right now, find me a bit later for a trade")
+                };
+                ctx.say(&line);
+                ctx.log
+                    .say("trade: told a requester we are busy".to_owned());
+            }
             ctx.send(cs::cannot_start_trade(obj, 0));
             ctx.state.trade.incoming = None;
             ctx.log.debug("trade: declined a request (busy)");
@@ -1942,7 +1977,7 @@ mod tests {
     }
 
     #[test]
-    fn unexpected_requests_are_accepted_only_when_idle_and_wanted() {
+    fn unexpected_requests_are_accepted_unless_busy_for_good() {
         use GoalKind as G;
         let ok = |g: Option<G>, w, d, c, dead, age| decide(g, w, d, c, dead, age);
         assert_eq!(ok(None, 0.2, false, false, false, 100), Reply::Accept);
@@ -1954,12 +1989,34 @@ mod tests {
             ok(Some(G::Rest), 0.2, false, false, false, 100),
             Reply::Accept
         );
+        // a plain goal yields: the brain pauses it, trades, and the picker starts it again
         assert_eq!(
             ok(Some(G::Grind), 0.2, false, false, false, 100),
+            Reply::Accept
+        );
+        assert_eq!(
+            ok(Some(G::Quest), 0.2, false, false, false, 100),
+            Reply::Accept
+        );
+        assert_eq!(
+            ok(Some(G::Farm), 0.2, false, false, false, 100),
+            Reply::Accept
+        );
+        // the goals a trade may not interrupt
+        assert_eq!(
+            ok(Some(G::Sail), 0.2, false, false, false, 100),
             Reply::Decline
         );
         assert_eq!(
-            ok(Some(G::Duel), 0.2, false, false, false, 100),
+            ok(Some(G::Dungeon), 0.2, false, false, false, 100),
+            Reply::Decline
+        );
+        assert_eq!(
+            ok(Some(G::Siege), 0.2, false, false, false, 100),
+            Reply::Decline
+        );
+        assert_eq!(
+            ok(Some(G::Companion), 0.2, false, false, false, 100),
             Reply::Decline
         );
         assert_eq!(ok(None, 0.0, false, false, false, 100), Reply::Decline);

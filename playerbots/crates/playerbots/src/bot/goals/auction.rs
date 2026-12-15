@@ -139,6 +139,11 @@ pub trait Env {
     fn item_name(&self, template: u32) -> Option<String>;
     /// Whether the bot can use the item itself.
     fn useful(&self, template: u32) -> bool;
+    /// Whether the bot would rather wear this piece of gear (at the lot's grade) than what it has
+    /// on. The default is no; only the live bot judges its own worn set.
+    fn gear_upgrade(&self, _template: u32, _grade: u8) -> bool {
+        false
+    }
     /// The nearest auctioneer the bot can walk to that is not out of favour.
     fn auctioneer(&mut self) -> Option<Spot>;
     /// The stacks to list, best first.
@@ -247,6 +252,10 @@ impl Env for Live<'_, '_> {
         useful_item(self.0, template)
     }
 
+    fn gear_upgrade(&self, template: u32, grade: u8) -> bool {
+        gear_upgrade_of(self.0, template, grade)
+    }
+
     fn auctioneer(&mut self) -> Option<Spot> {
         let ctx = &*self.0;
         let (now, p) = (ctx.now_ms, ctx.state.me.pos);
@@ -307,6 +316,29 @@ fn facts_of(world: &aa_world::World, template: u32) -> Option<Facts> {
         price: f.price,
         refund: f.refund,
     })
+}
+
+/// Whether the bot would rather wear `template` at `grade` than what it has on: a piece of gear
+/// no higher than its level that suits the build and beats the worn piece in its best slot by the
+/// planner's margin (the same rule the merchant buys follow, so the equip duty puts the piece on
+/// as soon as its mail has brought it to the bag). A piece for an empty slot always wins.
+fn gear_upgrade_of(ctx: &Ctx<'_>, template: u32, grade: u8) -> bool {
+    use crate::bot::gear::{eval, worn_of};
+    let facts = ctx.world.gear();
+    let Some(item) = facts.item(template) else {
+        return false;
+    };
+    if item.level > ctx.state.me.level {
+        return false;
+    }
+    let fit = eval::Fit::of(&ctx.persona.archetype);
+    let affinity = fit.affinity(item);
+    if affinity <= 0.0 {
+        return false;
+    }
+    let worn = worn_of(ctx.state, ctx.state.gear.as_deref(), facts, &fit);
+    let v = eval::value(item, facts.grade_factor(grade), 0, affinity);
+    eval::gain_of(&worn, item, v).is_some_and(|(_, gain, before)| eval::worth(gain, before))
 }
 
 /// Whether the bot can use the item itself: it casts a skill when used (a potion, food, a scroll)

@@ -120,7 +120,10 @@ Two ways a bot used to get stuck, both cured:
   starts in a barren neighbourhood — no fair monster within 300 m and no giver of a quest of the
   bot's level within 1500 m (`wander::barren`) — drifts to the place the quest goal would plan a
   trip to (`quest::plan_target`: the next story quest, else the best zone, else fair monsters),
-  and walks there with the ordinary travel legs. The grind goal also looks 250 m for monster
+  and walks there with the ordinary travel legs. A quest six or more levels under the bot's is
+  trivial (`progress::TRIVIAL_GAP`) and does not hold it either: a bot that has out-levelled its
+  zone repatriates to the best zone for its level the same way, through portals, without
+  swimming. The grind goal also looks 250 m for monster
   spawns instead of 160 m: the Harani starting area keeps its nearest fair monsters 170 m from
   the spawn.
 * **A body that stays dead.** The bot asks for the temple resurrection every 5 s once the
@@ -1628,6 +1631,16 @@ Three additions make the brain spend less time doing nothing and more time doing
   loot makes it — buy or gather the materials, work the bench — instead of idling on a wish it
   cannot satisfy. Every fallback ends in an honest skip with a visible reason, never in a GM
   shortcut.
+- **Trades on request** (`goals::trade::decide`): a trade request from a player is answered during
+  any non-critical goal — the brain ends the goal, trades, and the picker starts the goal again
+  after, so nothing is lost. Only the goals a trade cannot interrupt (sailing, a dungeon, a siege,
+  a war zone, a gank, a party duty) decline, and they say so in chat ("busy right now, find me a
+  bit later") instead of a mute refusal.
+- **Auction gear buys** (`goals::auction::gear_upgrade_of`): the Browse/Buy phase of an auction
+  visit also buys equipment the bot would rather wear than what it has on — no higher than its
+  level, suits the build, beats the worn piece by the gear planner's margin (`eval::worth`),
+  within the same buy budget as everything else. The win mail brings the piece to the bag and the
+  equip duty puts it on.
 
 ## Personality traits drive the goals (`roster.rs`, `[behavior] goal_drive`)
 

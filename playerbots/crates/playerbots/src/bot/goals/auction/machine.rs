@@ -1165,6 +1165,7 @@ impl Run {
             match why {
                 Why::Bargain => "a bargain",
                 Why::Resale => "guild resale",
+                Why::Gear => "an upgrade for what I wear",
                 Why::Useful => "useful, no dearer than a shop",
             }
         ));
@@ -1314,9 +1315,18 @@ fn buy_reason(
     budget: i64,
 ) -> Option<Why> {
     if env.resale_candidate(lot, budget) {
-        Some(Why::Resale)
+        return Some(Why::Resale);
+    }
+    if let Some(why) = price::worth_buying(lot, facts, useful, me, money, budget) {
+        return Some(why);
+    }
+    // A piece of gear the bot would wear itself: the same purse rules as any buy (a price the
+    // budget and the wallet both allow), the fit is the planner's (see `gear_upgrade_of`).
+    let pay = i64::from(lot.buyout);
+    if pay > 0 && pay <= budget && pay <= money && env.gear_upgrade(lot.template, lot.grade) {
+        Some(Why::Gear)
     } else {
-        price::worth_buying(lot, facts, useful, me, money, budget)
+        None
     }
 }
 

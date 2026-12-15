@@ -226,6 +226,8 @@ struct Fake {
     facts: HashMap<u32, Facts>,
     names: HashMap<u32, String>,
     useful: HashSet<u32>,
+    /// Templates the bot would rather wear than what it has on (the gear buyer's verdict).
+    upgrades: HashSet<u32>,
     /// Templates the bot must not trade (quest items, bound or unsellable ones).
     untradable: HashSet<u32>,
     spot: Option<Spot>,
@@ -279,6 +281,7 @@ impl Fake {
             facts: HashMap::from([(ORE, facts(40, 20))]),
             names: HashMap::from([(ORE, "Copper Ore".to_owned())]),
             useful: HashSet::new(),
+            upgrades: HashSet::new(),
             untradable: HashSet::new(),
             spot: Some(Spot {
                 template: NPC_TEMPLATE,
@@ -579,6 +582,9 @@ impl Env for Fake {
     }
     fn useful(&self, template: u32) -> bool {
         self.useful.contains(&template)
+    }
+    fn gear_upgrade(&self, template: u32, _grade: u8) -> bool {
+        self.upgrades.contains(&template)
     }
     fn auctioneer(&mut self) -> Option<Spot> {
         self.spot
@@ -1039,6 +1045,31 @@ fn something_the_bot_can_use_is_bought_when_no_dearer_than_a_shop() {
     g.facts.insert(60, facts(100, 30));
     g.names.insert(60, "Healing Potion".to_owned());
     let lot = g.lot(60, 2, 190, 77);
+    g.market.push(lot);
+    let (_, status) = run_visit(&mut g, 3_000);
+    assert_eq!(status, GoalStatus::Done);
+    assert!(g.packets(op::CSBidAuctionPacket).is_empty());
+}
+
+#[test]
+fn a_piece_of_gear_that_beats_the_worn_one_is_bought_at_any_honest_price() {
+    let mut f = buyer();
+    // not a bargain against a vendor (refund 30), not a potion: bought because the bot would
+    // rather wear it, at the lot's grade, within the budget
+    f.facts.insert(61, facts(100, 30));
+    f.names.insert(61, "Faded Leather Boots".to_owned());
+    f.upgrades.insert(61);
+    let lot = f.lot(61, 1, 6_000, 77);
+    f.market.push(lot);
+    let (_, status) = run_visit(&mut f, 3_000);
+    assert_eq!(status, GoalStatus::Done);
+    assert_eq!(f.packets(op::CSBidAuctionPacket).len(), 1);
+    assert_eq!(f.st.me.money, 50_000 - 6_000);
+    // one the bot would not wear is left, however cheap
+    let mut g = buyer();
+    g.facts.insert(61, facts(100, 30));
+    g.names.insert(61, "Faded Leather Boots".to_owned());
+    let lot = g.lot(61, 1, 6_000, 77);
     g.market.push(lot);
     let (_, status) = run_visit(&mut g, 3_000);
     assert_eq!(status, GoalStatus::Done);
