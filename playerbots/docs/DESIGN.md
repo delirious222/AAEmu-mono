@@ -1642,6 +1642,38 @@ Three additions make the brain spend less time doing nothing and more time doing
   within the same buy budget as everything else. The win mail brings the piece to the bag and the
   equip duty puts it on.
 
+## The central brain (`central/`, `[central]`)
+
+With `[central] enabled`, one deterministic **expert planner** plans for every bot and the local
+brains become its executors. No LLM takes part in any decision (the director stands down; the LLM
+stays conversational — chat with the owner, personality lines).
+
+* **Knowledge** (`central/knowledge.rs`): read once at startup from the baked world — which zones
+  have quests and at what levels (`quest::atlas`, the same table the quest goal uses, so the two
+  never disagree), from which level a trade pack can be crafted, up to which level quests exist.
+* **Rules** (`central/planner.rs`): pure and deterministic, priority first — survive (rest when
+  hurt; a dead bot gets no intents, the local death flow owns it), level (quests while the game
+  has them — with a *repatriate* reason when the zone the bot stands in no longer fits its level;
+  grind beyond that or for the fighters), earn (a trade pack for a merchant of the craft level,
+  an auction visit for a seller, gear), live (fishing, housing, sailing, farming — by
+  temperament), fill (wander, rest — the always-possible tail). A kind the bot failed recently
+  sinks to the tail for a while. Same view in, same queue out.
+* **Bus** (`central/bus.rs`): per-bot queues on the hub. The sweep every `tick_ms` (default
+  100 ms) refreshes every bot's status and replans up to `replan_per_tick` bots round-robin (a
+  full 300-bot cycle in under a second at the defaults; a situation change — a new zone, hurt —
+  replans a bot out of turn). `max_shards` splits the order into groups, ready for per-shard
+  workers; a sweep that exceeds its tick budget warns in the log.
+* **Executor** (`bot/brain.rs`): the brain takes the queue head, starts the goal, and reports how
+  it ended. An intent that is not runnable now (cooling down, gated, a pack in hand) is skipped
+  for the next one and returns with the next plan. A head that outranks the running goal by more
+  than `preempt_gap` interrupts it — never a goal that cannot be put down mid-way (sailing, a
+  dungeon, a siege, a trade, a wagon errand) and never an operator's forced goal. Every local
+  reflex keeps running: combat, survival, potions, chat, incoming trades, the goal duties
+  (events, deliveries, market deals).
+
+`enabled = false` (the default in the example config) gives the decision back to the per-bot
+scoring; the bus stays empty and nothing else changes.
+
 ## Personality traits drive the goals (`roster.rs`, `[behavior] goal_drive`)
 
 The per-goal weights in the config (`quest = 1.0`, `grind = 0.1`, ...) are gone as a source of

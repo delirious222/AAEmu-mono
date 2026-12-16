@@ -54,6 +54,34 @@ const MAX_FORCED_FAILS: u8 = 3;
 /// How long the answer of the eligibility predicates ([`gate`]) is reused. A level-up asks again
 /// at once.
 pub const GATE_TTL_MS: u64 = 30_000;
+/// When the central queue is empty, the brain looks again after this long (the sweep refills
+/// within `[central] tick_ms`).
+const CENTRAL_IDLE_MS: u64 = 200;
+
+/// Whether a running goal of `kind` may be interrupted by a more urgent intent of the central
+/// queue: everything but the goals that cannot be put down mid-way, and never while the bot
+/// fights or carries a pack.
+fn central_interruptible(ctx: &Ctx<'_>, kind: GoalKind) -> bool {
+    !matches!(
+        kind,
+        GoalKind::Sail
+            | GoalKind::Dungeon
+            | GoalKind::Siege
+            | GoalKind::Warzone
+            | GoalKind::Gank
+            | GoalKind::Companion
+            | GoalKind::FieldParty
+            | GoalKind::Trade
+            | GoalKind::Market
+            | GoalKind::Work
+            | GoalKind::Wagon
+            | GoalKind::Event
+            | GoalKind::Duel
+            | GoalKind::Crafting
+    ) && !super::goals::trade_run::pack_busy(ctx)
+        && ctx.state.trade.window.is_none()
+        && !ctx.combat.busy()
+}
 
 /// The goals the bot cannot make anything of right now, as a bit per [`GoalKind::index`]. Every
 /// entry is a cheap predicate the goal's module exports; a goal without one is never gated.
@@ -302,6 +330,11 @@ pub struct Brain {
     gated: Cell<(u64, u8, GoalMask)>,
     /// Chat and director state, see [`Chat`].
     ext: Option<Box<Chat>>,
+    /// The central mode (`[central] enabled`): the seq and the priority of the queue intent the
+    /// running goal came from (0 = the goal did not come from the queue).
+    central_run: (u64, u8),
+    /// The zone the bot stood in when the bus last heard of it (a change hints a replan).
+    central_zone: Option<u16>,
 }
 
 impl Brain {
@@ -325,6 +358,8 @@ impl Brain {
             outcomes: central::Outcomes::default(),
             gated: Cell::new((0, 0, 0)),
             ext: None,
+            central_run: (0, 0),
+            central_zone: None,
         }
     }
 
@@ -585,6 +620,18 @@ impl Brain {
         {
             self.start_goal(ctx, GoalKind::Delivery, None);
         }
+        if ctx.cfg.central.enabled && self.choice == GoalChoice::Auto {
+            // a new zone asks for a fresh plan out of turn
+            let zone = ctx
+                .world
+                .zone_key_at(ctx.state.me.pos[0], ctx.state.me.pos[1]);
+            if zone != self.central_zone {
+                ctx.hub.central.hint(ctx.persona.id);
+                self.central_zone = zone;
+            }
+            // a queue head that outranks the running goal interrupts it
+            self.central_preempt(ctx);
+        }
         if self.goal.is_none() && now >= self.next_think_ms {
             self.pick(ctx);
         } else if !pack_busy && self.hurt_and_idle(ctx) {
@@ -721,7 +768,16 @@ impl Brain {
                 }
             }
         }
-        self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, GAP_MS.0, GAP_MS.1);
+        if ctx.cfg.central.enabled {
+            ctx.hub
+                .central
+                .ended(ctx.persona.id, self.central_run.0, why.is_none(), kind);
+            self.central_run = (0, 0);
+            // the queue flows: the next intent starts after a short breath, not the scoring's gap
+            self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, 100, 300);
+        } else {
+            self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, GAP_MS.0, GAP_MS.1);
+        }
         let Some(why) = why else { return };
         match why {
             FailReason::NotImplemented => {
@@ -769,6 +825,11 @@ impl Brain {
             self.start_goal(ctx, filler, None);
             return;
         }
+        // The central mode (`[central] enabled`): the queue decides, the scoring stands down.
+        if ctx.cfg.central.enabled {
+            self.central_pick(ctx);
+            return;
+        }
         if let Some((kind, args)) = self.next_step(ctx) {
             self.start_goal_with(ctx, kind, None, Some(args));
             return;
@@ -785,6 +846,68 @@ impl Brain {
             None => GoalKind::Wander,
         };
         self.start_goal(ctx, kind, None);
+    }
+
+    /// The central mode's pick: the next runnable intent of the bus's queue. An intent the bot
+    /// cannot run now (cooling down, gated, a pack in hand) is skipped for the one behind it; it
+    /// returns with the next plan. An empty queue waits for the sweep (within `tick_ms`).
+    fn central_pick(&mut self, ctx: &mut Ctx<'_>) {
+        let now = ctx.now_ms;
+        let id = ctx.persona.id;
+        let pack_busy =
+            super::goals::trade_run::pack_busy(ctx) || super::goals::fish::carries_catch(ctx);
+        while let Some(intent) = ctx.hub.central.next_intent(id) {
+            let runnable = !self.is_disabled(intent.kind)
+                && !self.cooldown_until.active(intent.kind, now)
+                && self.gated_goals(ctx) & (1 << intent.kind.index()) == 0
+                && (!pack_busy || intent.kind == GoalKind::TradeRun);
+            if !runnable {
+                ctx.log.debug(format!(
+                    "central: {} is not runnable now; skipped",
+                    intent.kind.name()
+                ));
+                continue;
+            }
+            self.central_run = (intent.seq, intent.priority);
+            self.start_goal(ctx, intent.kind, None);
+            ctx.hub.central.started(id, intent.seq);
+            return;
+        }
+        // nothing to run: stand easy until the sweep has refilled the queue
+        self.next_think_ms = now + CENTRAL_IDLE_MS;
+    }
+
+    /// The central mode's interruption: a queue head that outranks the running goal by more than
+    /// the preemption gap takes over — never for a goal that cannot be put down mid-way (a
+    /// voyage, an instance, a fight its side counts on, a negotiation, a bench, a wagon somebody
+    /// sent the bot to), and only for an `Auto` bot (an operator's forced goal stands).
+    fn central_preempt(&mut self, ctx: &mut Ctx<'_>) {
+        if ctx.cfg.central.preempt_gap == 0 {
+            return;
+        }
+        let Some(goal) = self.goal.as_ref() else {
+            return;
+        };
+        let kind = goal.kind();
+        let Some(head) = ctx.hub.central.head(ctx.persona.id) else {
+            return;
+        };
+        if head.kind == kind
+            || head.priority
+                <= self
+                    .central_run
+                    .1
+                    .saturating_add(ctx.cfg.central.preempt_gap)
+            || !central_interruptible(ctx, kind)
+        {
+            return;
+        }
+        ctx.log.say(format!(
+            "central: {} interrupts {}",
+            head.kind.name(),
+            kind.name()
+        ));
+        self.end_goal(ctx, None);
     }
 
     /// The score of every goal for the situation of this tick: the one table both the utility
@@ -1226,7 +1349,8 @@ impl Brain {
     /// Tells the director that something happened, when it and its triggers are on.
     fn director_wake(&mut self, ctx: &Ctx<'_>, t: Trigger) {
         let llm = &ctx.cfg.llm;
-        if !llm.director || !llm.director_triggers {
+        // the central mode plans by itself: the LLM is conversation only
+        if !llm.director || !llm.director_triggers || ctx.cfg.central.enabled {
             return;
         }
         if let Some(ext) = self.ext.as_mut() {
@@ -1237,7 +1361,11 @@ impl Brain {
     /// Looks at what happened, collects the model's answer and, when it is time, asks again.
     /// Never blocks: the request runs on its own task.
     fn director_step(&mut self, ctx: &mut Ctx<'_>) {
-        if !ctx.cfg.llm.director || matches!(self.choice, GoalChoice::Forced(_)) {
+        // the central mode plans by itself: the LLM is conversation only
+        if !ctx.cfg.llm.director
+            || ctx.cfg.central.enabled
+            || matches!(self.choice, GoalChoice::Forced(_))
+        {
             return;
         }
         let Some(llm) = ctx.hub.llm().cloned() else {

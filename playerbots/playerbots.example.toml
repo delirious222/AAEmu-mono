@@ -736,3 +736,25 @@ max_queue_per_hour = 6
 # ... and this many NEW entries per kind of issue in 24 hours. The rest wait; they stay visible in
 # the web UI.
 max_queue_per_kind_per_day = 2
+[central]
+# The central expert brain: one deterministic planner plans for every bot, the local brains
+# execute its queues (see docs/DESIGN.md, "The central brain"). With it on, the per-bot utility
+# scoring and the LLM director stand down (the LLM stays conversational: chat and personality
+# only). Off (the default): every bot scores its own goals as before.
+enabled = false
+# The sweep period in milliseconds: every bot's queue is refreshed at least this often (10 Hz by
+# default). Below 30 ms is wasted work.
+tick_ms = 100
+# Bots replanned per sweep, round-robin over the roster; statuses and priorities refresh every
+# sweep for all. 300 bots at 40 per 100 ms sweep = a fresh plan per bot about every 0.75 s, and a
+# situation change (a new zone, hurt) replans a bot out of turn.
+replan_per_tick = 40
+# How old a bot's plan may get before the sweep must replan it (milliseconds).
+replan_ms = 1000
+# The sweep work is split into this many groups (1 = one worker; raise only if the log warns that
+# a sweep exceeded its tick budget).
+max_shards = 1
+# A queue head more urgent than the running goal by this much interrupts it (0 = never interrupt,
+# only queue). Goals that cannot be put down mid-way (sailing, a dungeon, a siege, a trade, a
+# wagon errand) are never interrupted, and neither is an operator's forced goal.
+preempt_gap = 20

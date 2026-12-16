@@ -398,6 +398,16 @@ async fn run(
     };
     let coord_task = tokio::spawn(coordinator.run(cancel.clone()));
 
+    // The central expert brain (`[central] enabled`): the game knowledge is read once, then a
+    // sweep every tick_ms refreshes every bot's queue. The local brains execute; see
+    // playerbots::central.
+    let central_knowledge = if cfg.central.enabled {
+        Some(playerbots::central::Knowledge::build(&world))
+    } else {
+        None
+    };
+    let central_roster = roster.clone();
+
     let shared = Arc::new(Shared {
         cfg: cfg.clone(),
         world,
@@ -442,6 +452,32 @@ async fn run(
             }
         })
     };
+
+    if let Some(knowledge) = central_knowledge {
+        let (hub, roster, central, cancel) = (
+            hub.clone(),
+            central_roster,
+            cfg.central.clone(),
+            cancel.clone(),
+        );
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_millis(central.tick_ms.max(30)));
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    _ = every.tick() => {
+                        playerbots::central::sweep(&hub, &knowledge, &roster, &central);
+                    }
+                }
+            }
+        });
+        tracing::info!(
+            tick_ms = cfg.central.tick_ms,
+            replan_per_tick = cfg.central.replan_per_tick,
+            "the central brain plans the bots; the local scoring stands down"
+        );
+    }
 
     let server_api = serverapi::spawn(&cfg.population, hub.clone(), cancel.clone());
 

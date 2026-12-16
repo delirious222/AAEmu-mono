@@ -19,6 +19,7 @@
 pub mod agent;
 pub mod archetype;
 pub mod bot;
+pub mod central;
 pub mod config;
 pub mod contest;
 pub mod events;
