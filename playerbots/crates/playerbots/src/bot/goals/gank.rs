@@ -221,7 +221,7 @@ pub fn base_weight(_behavior: &BehaviorCfg, _temper: &Temperament) -> f32 {
 /// The weight of an ambush for a bot with this temperament: ganking is for the fighting types,
 /// about a third of a quest's weight for a neutral bot.
 pub fn weight(temper: &Temperament) -> f32 {
-    0.3 * (0.2 + 1.6 * temper.duelist)
+    0.3 * (0.2 + 1.6 * temper.pvp)
 }
 
 /// The score of the goal for this tick: 0 unless ganking is on, someone may be attacked, the bot
@@ -1173,9 +1173,9 @@ mod tests {
     #[test]
     fn the_weight_follows_the_fighting_temper() {
         let mut fighter = Temperament::NEUTRAL;
-        fighter.duelist = 1.0;
+        fighter.pvp = 1.0;
         let mut pacifist = Temperament::NEUTRAL;
-        pacifist.duelist = 0.0;
+        pacifist.pvp = 0.0;
         assert!(weight(&fighter) > weight(&Temperament::NEUTRAL));
         assert!(weight(&Temperament::NEUTRAL) > weight(&pacifist));
         assert!(weight(&pacifist) > 0.0);

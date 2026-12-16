@@ -454,14 +454,11 @@ async fn run(
     };
 
     if let Some(knowledge) = central_knowledge {
-        let (hub, roster, central, cancel) = (
-            hub.clone(),
-            central_roster,
-            cfg.central.clone(),
-            cancel.clone(),
-        );
+        let (hub, roster, central, cancel) =
+            (hub.clone(), central_roster, cfg.clone(), cancel.clone());
         tokio::spawn(async move {
-            let mut every = tokio::time::interval(Duration::from_millis(central.tick_ms.max(30)));
+            let tick_ms = central.central.tick_ms.max(30);
+            let mut every = tokio::time::interval(Duration::from_millis(tick_ms));
             every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {

@@ -27,8 +27,10 @@ use crate::names;
 
 /// File format version of the roster. 2: the temperament holds the full trait set (the 1.x
 /// five-trait one is regenerated deterministically from the bot id on load, see
-/// [`Temperament::derived`]).
-pub const ROSTER_VERSION: u32 = 2;
+/// [`Temperament::derived`]). 3: the `duelist` trait is renamed `pvp` and widened (it drives
+/// every kind of pvp play, not only duels); the value carries over through a serde alias, so a
+/// bot keeps the personality it had.
+pub const ROSTER_VERSION: u32 = 3;
 /// The roster file is written at most this often while bots change it.
 pub const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -43,8 +45,10 @@ pub struct Temperament {
     pub quester: f32,
     /// Likes killing monsters (grinding, and leaning quests that fight).
     pub combat: f32,
-    /// Likes fights and duels.
-    pub duelist: f32,
+    /// Likes every kind of pvp play: duels at the moderate ranks, wars, ganks and sieges the
+    /// higher the trait climbs.
+    #[serde(alias = "duelist")]
+    pub pvp: f32,
     /// Likes trading with other players.
     pub trader: f32,
     /// Likes trade runs (crafting and selling packs).
@@ -74,7 +78,7 @@ impl Temperament {
     pub const NEUTRAL: Temperament = Temperament {
         quester: 0.5,
         combat: 0.5,
-        duelist: 0.5,
+        pvp: 0.5,
         trader: 0.5,
         merchant: 0.5,
         homebody: 0.5,
@@ -89,7 +93,7 @@ impl Temperament {
     pub const FIELDS: [&'static str; 11] = [
         "quester",
         "combat",
-        "duelist",
+        "pvp",
         "trader",
         "merchant",
         "homebody",
@@ -105,7 +109,7 @@ impl Temperament {
         [
             self.quester,
             self.combat,
-            self.duelist,
+            self.pvp,
             self.trader,
             self.merchant,
             self.homebody,
@@ -121,7 +125,7 @@ impl Temperament {
         Temperament {
             quester: v[0],
             combat: v[1],
-            duelist: v[2],
+            pvp: v[2],
             trader: v[3],
             merchant: v[4],
             homebody: v[5],
@@ -935,9 +939,9 @@ mod tests {
         let derived = Temperament::derived(7);
         assert_eq!(e.temperament, derived);
         assert_ne!(derived, Temperament::derived(8));
-        // the file is written back as a version 2 one and keeps the personality
+        // the file is written back as a version 3 one and keeps the personality
         let text = r.to_json();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
         assert_eq!(
             Roster::from_json(&text)
                 .unwrap()
@@ -945,6 +949,31 @@ mod tests {
                 .unwrap()
                 .temperament,
             derived
+        );
+    }
+
+    #[test]
+    fn a_v2_duelist_value_carries_over_as_pvp() {
+        let old = r#"{"version":2,"bots":[{"id":11,"account":"pb11","char_name":"Duel",
+            "race":1,"gender":1,"archetype":"Darkrunner",
+            "temperament":{"quester":0.2,"duelist":0.85,"combat":0.4,"trader":0.1,
+            "merchant":0.3,"homebody":0.6,"fisher":0.2,"crafter":0.5,"sailor":0.7,
+            "farmer":0.4,"socialite":0.9}}]}"#;
+        let r = Roster::from_json(&old).unwrap();
+        let t = &r.get(11).unwrap().temperament;
+        // the alias reads the old key: the value survives the rename
+        assert_eq!(t.pvp, 0.85);
+        // and the file is written back under the new name
+        let text = r.to_json();
+        assert!(text.contains("\"pvp\""), "{text}");
+        assert!(!text.contains("\"duelist\""), "{text}");
+        assert_eq!(
+            Roster::from_json(&text)
+                .unwrap()
+                .get(11)
+                .unwrap()
+                .temperament,
+            *t
         );
     }
 

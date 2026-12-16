@@ -542,6 +542,14 @@ fn free_bag(st: &BotState, mem: &GearMem) -> Option<usize> {
     (mem.bag_slots > 0).then(|| usize::from(mem.bag_slots).saturating_sub(st.bag.len()))
 }
 
+/// How far the bot's worn set is behind its level's tier, 0..=1 (the central brain's gear
+/// report; the plan's `deficit` over the core slots). Cheap: a pass over the worn slots.
+pub fn deficit_now(ctx: &Ctx<'_>) -> f32 {
+    let fit = Fit::of(&ctx.persona.archetype);
+    let worn = worn_of(ctx.state, ctx.state.gear.as_deref(), ctx.world.gear(), &fit);
+    eval::deficit(&worn, &Tier::of_level(ctx.state.me.level), &fit)
+}
+
 /// The planner's rules from the configuration.
 pub fn rules(ctx: &Ctx<'_>) -> Rules {
     let g = &ctx.cfg.gear;

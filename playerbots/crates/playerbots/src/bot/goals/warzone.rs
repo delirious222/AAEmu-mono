@@ -167,7 +167,7 @@ pub fn base_weight(_behavior: &BehaviorCfg, _temper: &Temperament) -> f32 {
 /// The weight of a war for a bot with this temperament: the fighting types go, a neutral bot as
 /// readily as it quests (a war is rare and short).
 pub fn weight(temper: &Temperament) -> f32 {
-    0.9 * (0.3 + 1.4 * temper.duelist)
+    0.9 * (0.3 + 1.4 * temper.pvp)
 }
 
 /// The score of the goal for this tick: 0 unless warzones are on, someone may be attacked, the
@@ -1297,9 +1297,9 @@ mod tests {
     #[test]
     fn the_weight_follows_the_fighting_temper() {
         let mut fighter = Temperament::NEUTRAL;
-        fighter.duelist = 1.0;
+        fighter.pvp = 1.0;
         let mut pacifist = Temperament::NEUTRAL;
-        pacifist.duelist = 0.0;
+        pacifist.pvp = 0.0;
         assert!(weight(&fighter) > weight(&Temperament::NEUTRAL));
         assert!(weight(&Temperament::NEUTRAL) > weight(&pacifist));
         assert!(weight(&pacifist) > 0.0);
