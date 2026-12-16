@@ -848,6 +848,11 @@ impl World {
         self.economy.craft(id)
     }
 
+    /// Every crafting recipe, in ascending id order.
+    pub fn crafts(&self) -> &[Craft] {
+        self.economy.crafts()
+    }
+
     /// The recipe that produces `item`, if any.
     pub fn craft_for_product(&self, item: u32) -> Option<&Craft> {
         self.economy.craft_for_product(item)

@@ -57,6 +57,9 @@ pub const GATE_TTL_MS: u64 = 30_000;
 /// When the central queue is empty, the brain looks again after this long (the sweep refills
 /// within `[central] tick_ms`).
 const CENTRAL_IDLE_MS: u64 = 200;
+/// How often the brain reports its gear deficit to the central while all is quiet (a gear goal
+/// ending reports at once).
+const GEAR_REPORT_MS: u64 = 30_000;
 
 /// Whether a running goal of `kind` may be interrupted by a more urgent intent of the central
 /// queue: everything but the goals that cannot be put down mid-way, and never while the bot
@@ -123,7 +126,7 @@ pub fn base_weights(b: &BehaviorCfg, t: &Temperament) -> [f32; GoalKind::COUNT] 
     let mut w = [0.0; GoalKind::COUNT];
     w[GoalKind::Quest.index()] = d * (0.25 + 1.5 * t.quester + 0.2 * t.combat);
     w[GoalKind::Grind.index()] = d * (0.15 + 1.2 * t.combat + 0.3 * (1.0 - t.quester));
-    w[GoalKind::Duel.index()] = d * (0.1 + 1.5 * t.duelist);
+    w[GoalKind::Duel.index()] = d * (0.1 + 1.5 * t.pvp);
     w[GoalKind::Trade.index()] = d * (0.1 + 1.2 * t.trader + 0.5 * t.socialite);
     w[GoalKind::TradeRun.index()] = d * (0.1 + 1.4 * t.merchant);
     w[GoalKind::Housing.index()] = d * (0.1 + 1.1 * t.homebody);
@@ -335,6 +338,9 @@ pub struct Brain {
     central_run: (u64, u8),
     /// The zone the bot stood in when the bus last heard of it (a change hints a replan).
     central_zone: Option<u16>,
+    /// When the bot next reports its gear deficit to the central (the bus plans the gear goal
+    /// by it); 0 = due at once.
+    gear_report_ms: u64,
 }
 
 impl Brain {
@@ -360,6 +366,7 @@ impl Brain {
             ext: None,
             central_run: (0, 0),
             central_zone: None,
+            gear_report_ms: 0,
         }
     }
 
@@ -629,6 +636,13 @@ impl Brain {
                 ctx.hub.central.hint(ctx.persona.id);
                 self.central_zone = zone;
             }
+            // the gear report keeps the central's gear rule honest: how far the worn set is
+            // behind the tier, on the bot's own clock (cheap: a pass over the worn slots)
+            if now >= self.gear_report_ms {
+                self.gear_report_ms = now + GEAR_REPORT_MS;
+                let gap = super::gear::deficit_now(ctx);
+                ctx.hub.central.observe(ctx.persona.id, gap);
+            }
             // a queue head that outranks the running goal interrupts it
             self.central_preempt(ctx);
         }
@@ -773,6 +787,13 @@ impl Brain {
                 .central
                 .ended(ctx.persona.id, self.central_run.0, why.is_none(), kind);
             self.central_run = (0, 0);
+            // a gear pass just changed the worn set: the central hears the fresh deficit at once
+            if kind == GoalKind::Gear {
+                ctx.hub
+                    .central
+                    .observe(ctx.persona.id, super::gear::deficit_now(ctx));
+                self.gear_report_ms = ctx.now_ms + GEAR_REPORT_MS;
+            }
             // the queue flows: the next intent starts after a short breath, not the scoring's gap
             self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, 100, 300);
         } else {
@@ -860,6 +881,7 @@ impl Brain {
             let runnable = !self.is_disabled(intent.kind)
                 && !self.cooldown_until.active(intent.kind, now)
                 && self.gated_goals(ctx) & (1 << intent.kind.index()) == 0
+                && self.guild_work_allowed(ctx, intent.kind)
                 && (!pack_busy || intent.kind == GoalKind::TradeRun);
             if !runnable {
                 ctx.log.debug(format!(
@@ -869,7 +891,18 @@ impl Brain {
                 continue;
             }
             self.central_run = (intent.seq, intent.priority);
-            self.start_goal(ctx, intent.kind, None);
+            // a focus the rule named goes with the goal: a craft intent points the crafting
+            // goal at its recipe's product (overriding `[crafting] item`)
+            let args = intent.focus.as_ref().map(|f| {
+                Box::new(GoalArgs {
+                    item: match f {
+                        super::super::central::planner::Focus::Item(item) => Some(*item),
+                    },
+                    why: Some(intent.why.into()),
+                    ..GoalArgs::default()
+                })
+            });
+            self.start_goal_with(ctx, intent.kind, None, args);
             ctx.hub.central.started(id, intent.seq);
             return;
         }
@@ -1692,15 +1725,15 @@ mod tests {
     #[test]
     fn temperament_shifts_the_weights() {
         let b = BehaviorCfg::default();
-        let duelist = Temperament {
-            duelist: 1.0,
+        let fighter = Temperament {
+            pvp: 1.0,
             ..Temperament::NEUTRAL
         };
         let peaceful = Temperament {
-            duelist: 0.05,
+            pvp: 0.05,
             ..Temperament::NEUTRAL
         };
-        let a = base_weights(&b, &duelist)[GoalKind::Duel.index()];
+        let a = base_weights(&b, &fighter)[GoalKind::Duel.index()];
         let p = base_weights(&b, &peaceful)[GoalKind::Duel.index()];
         assert!(a > p * 4.0, "{a} vs {p}");
     }

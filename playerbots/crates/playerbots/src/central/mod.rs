@@ -31,7 +31,7 @@ pub use bus::Bus;
 pub use knowledge::Knowledge;
 pub use planner::{BotView, Intent};
 
-use crate::config::CentralCfg;
+use crate::config::Config;
 use crate::hub::Hub;
 use crate::roster::SharedRoster;
 
@@ -42,25 +42,39 @@ use crate::roster::SharedRoster;
 /// With `max_shards` above 1 the bots are split into that many groups processed one after the
 /// other; the per-group work is already a fraction of the tick, and the split is where per-shard
 /// workers would go if the single sweep ever outgrew one core.
-pub fn sweep(hub: &Hub, k: &Knowledge, roster: &SharedRoster, cfg: &CentralCfg) {
+pub fn sweep(hub: &Hub, k: &Knowledge, roster: &SharedRoster, cfg: &Config) {
     let started = std::time::Instant::now();
-    let shards = cfg.max_shards.max(1) as usize;
+    let shards = cfg.central.max_shards.max(1) as usize;
     let views = collect_views(hub, roster);
+    let policy = policy(cfg);
     hub.central.sweep(
         &views,
         unix_ms(),
-        cfg.replan_per_tick.max(1) as usize,
+        cfg.central.replan_per_tick.max(1) as usize,
         k,
+        &policy,
         shards,
-        cfg.replan_ms,
+        cfg.central.replan_ms,
     );
     let took = started.elapsed();
-    if took.as_millis() as u64 > cfg.tick_ms.max(1) {
+    if took.as_millis() as u64 > cfg.central.tick_ms.max(1) {
         tracing::warn!(
             took_ms = took.as_millis() as u64,
             bots = views.len(),
             "the central sweep exceeded its tick budget"
         );
+    }
+}
+
+/// The policy switches the planner works under, from the executor's config: the pvp switches
+/// (`[pvp]`) and whether a bench job is a real option (`[crafting]` with an item). The goals
+/// re-check everything at start; this only keeps the queue honest.
+fn policy(cfg: &Config) -> planner::Policy {
+    planner::Policy {
+        pvp: cfg.pvp.enabled,
+        warzone: cfg.pvp.warzone,
+        gank: cfg.pvp.gank,
+        crafting: cfg.crafting.enabled && cfg.crafting.item != 0,
     }
 }
 
@@ -87,6 +101,8 @@ fn collect_views(hub: &Hub, roster: &SharedRoster) -> rustc_hash::FxHashMap<u32,
                     dead: s.activity == pb_web::Activity::Dead,
                     pack_busy: false,
                     has_house: s.has_house,
+                    // the executor's gear report is folded in by the sweep's replan
+                    gear_gap: 0.0,
                     temperament: entry.temperament,
                 },
             );

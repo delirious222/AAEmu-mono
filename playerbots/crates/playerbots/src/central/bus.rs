@@ -34,6 +34,8 @@ struct BotPlan {
     planned_at: u64,
     /// The executor saw the situation change (a new zone, hurt): replan out of turn.
     hint: bool,
+    /// The gear deficit the executor last reported (0..=1; 0 = nothing said yet).
+    gear_gap: f32,
 }
 
 /// The queues and the feedback of the central brain. See the module docs.
@@ -117,30 +119,48 @@ impl Bus {
         }
     }
 
+    /// The executor reported how far its worn set is behind its tier (0..=1). Kept per bot and
+    /// folded into the view the planner plans on; a bot the sweep has not seen yet keeps it for
+    /// its first plan.
+    pub fn observe(&self, id: u32, gear_gap: f32) {
+        let gap = gear_gap.clamp(0.0, 1.0);
+        let mut bots = self.bots.lock();
+        bots.map.entry(id).or_default().gear_gap = gap;
+    }
+
+    /// The gear deficit the executor reported for `id` (0 when it said nothing).
+    pub fn gear_gap_of(&self, id: u32) -> f32 {
+        self.bots.lock().map.get(&id).map_or(0.0, |p| p.gear_gap)
+    }
+
     /// One sweep: replan the bots whose plan is due, at most `budget` of them, round-robin over
     /// the stable bot order; `shards` splits that order into groups (processed one after the
     /// other here; the split is where per-shard workers would go). Bots the hub no longer lists
     /// are forgotten.
+    #[allow(clippy::too_many_arguments)]
     pub fn sweep(
         &self,
         views: &FxHashMap<u32, BotView>,
         now_ms: u64,
         budget: usize,
         k: &Knowledge,
+        policy: &planner::Policy,
         shards: usize,
         replan_ms: u64,
     ) {
         let mut bots = self.bots.lock();
         // new bots join the stable order (sorted once: the round-robin must not depend on the
-        // map's iteration order)
+        // map's iteration order). A bot the executor already reported something about (a gear
+        // report, say) has a map entry but no place in the order yet; `entry` keeps its data.
+        let in_order: std::collections::HashSet<u32> = bots.order.iter().copied().collect();
         let mut fresh: Vec<u32> = views
             .keys()
             .copied()
-            .filter(|id| !bots.map.contains_key(id))
+            .filter(|id| !in_order.contains(id))
             .collect();
         fresh.sort_unstable();
         for id in &fresh {
-            bots.map.insert(*id, BotPlan::default());
+            bots.map.entry(*id).or_default();
         }
         if !fresh.is_empty() {
             bots.order.extend(fresh);
@@ -190,23 +210,27 @@ impl Bus {
         let mut left = budget.max(1);
         for shard_ids in due_ids.chunks(due_ids.len().div_ceil(shards.max(1))) {
             for &id in shard_ids {
-                // snapshot the recent failures, then plan without the bot's entry borrowed
-                let failed: Vec<GoalKind> = {
+                // snapshot the recent failures and the gear report, then plan without the bot's
+                // entry borrowed
+                let (failed, gear_gap) = {
                     let p = bots.map.get(&id).expect("inserted above");
                     let now_s = now_ms / 1000;
-                    GoalKind::ALL
+                    let failed: Vec<GoalKind> = GoalKind::ALL
                         .iter()
                         .copied()
                         .filter(|g| {
                             let at = p.failed_at[g.index()];
                             at > 0 && now_s < u64::from(at) + u64::from(planner::FAIL_TTL_SECS)
                         })
-                        .collect()
+                        .collect();
+                    (failed, p.gear_gap)
                 };
-                let view = &views[&id];
+                // the view the sweep collected, with the executor's gear report folded in
+                let mut view = views[&id].clone();
+                view.gear_gap = gear_gap;
                 let mut seq = self.seq.load(Ordering::Relaxed);
                 let failed_fn = move |g: GoalKind| failed.contains(&g);
-                let plan = planner::plan(view, k, &failed_fn, &mut seq);
+                let plan = planner::plan(&view, k, policy, &failed_fn, &mut seq);
                 let p = bots.map.get_mut(&id).expect("inserted above");
                 p.plan = plan;
                 p.cursor = 0;
@@ -234,13 +258,14 @@ impl Bus {
 mod tests {
     use super::*;
     use crate::central::knowledge::Knowledge;
-    use crate::central::planner::BotView;
+    use crate::central::planner::{BotView, Policy};
 
     fn k() -> Knowledge {
         Knowledge {
             zones: std::collections::HashMap::new(),
             min_pack_level: 10,
             max_quest_level: 50,
+            ..Knowledge::default()
         }
     }
 
@@ -260,7 +285,7 @@ mod tests {
     fn the_queue_flows_head_to_tail_and_refills_with_the_next_plan() {
         let bus = Bus::new();
         let v = views([(1, 20)]);
-        bus.sweep(&v, 0, 10, &k(), 1, 5_000);
+        bus.sweep(&v, 0, 10, &k(), &Policy::default(), 1, 5_000);
         let first = bus.next_intent(1).unwrap();
         let second = bus.next_intent(1).unwrap();
         assert_ne!(first.kind, second.kind, "the queue hands out in order");
@@ -273,14 +298,14 @@ mod tests {
         }
         assert!(bus.next_intent(1).is_none());
         assert!(bus.head(1).is_none());
-        bus.sweep(&v, 10_000, 10, &k(), 1, 5_000);
+        bus.sweep(&v, 10_000, 10, &k(), &Policy::default(), 1, 5_000);
         assert!(bus.next_intent(1).is_some(), "the replan refills the queue");
     }
 
     #[test]
     fn a_goal_the_queue_did_not_start_does_not_disturb_it() {
         let bus = Bus::new();
-        bus.sweep(&views([(1, 20)]), 0, 10, &k(), 1, 5_000);
+        bus.sweep(&views([(1, 20)]), 0, 10, &k(), &Policy::default(), 1, 5_000);
         let first = bus.next_intent(1).unwrap();
         bus.started(1, first.seq);
         // a duty started its own goal and ended it: the queue position does not move
@@ -291,7 +316,13 @@ mod tests {
         bus.ended(1, first.seq, false, first.kind);
         let failed_kind = first.kind;
         let mut seq = 0;
-        let plan = planner::plan(&view(1, 20), &k(), &move |g| g == failed_kind, &mut seq);
+        let plan = planner::plan(
+            &view(1, 20),
+            &k(),
+            &Policy::default(),
+            &move |g| g == failed_kind,
+            &mut seq,
+        );
         assert_eq!(plan.last().map(|i| i.kind), Some(first.kind));
     }
 
@@ -299,11 +330,11 @@ mod tests {
     fn the_replan_budget_is_round_robin_over_a_stable_order() {
         let bus = Bus::new();
         let v = views([(1, 20), (2, 20), (3, 20), (4, 20)]);
-        bus.sweep(&v, 0, 2, &k(), 1, 5_000);
+        bus.sweep(&v, 0, 2, &k(), &Policy::default(), 1, 5_000);
         let with_plan = (1..=4).filter(|id| bus.head(*id).is_some()).count();
         assert_eq!(with_plan, 2, "the budget covers two bots per sweep");
         // the next sweep covers the other two (the round-robin remembers where it stopped)
-        bus.sweep(&v, 1, 2, &k(), 1, 5_000);
+        bus.sweep(&v, 1, 2, &k(), &Policy::default(), 1, 5_000);
         let with_plan = (1..=4).filter(|id| bus.head(*id).is_some()).count();
         assert_eq!(with_plan, 4);
     }
@@ -312,10 +343,10 @@ mod tests {
     fn a_hint_replans_out_of_turn() {
         let bus = Bus::new();
         let v = views([(1, 20), (2, 20)]);
-        bus.sweep(&v, 0, 1, &k(), 1, 5_000);
+        bus.sweep(&v, 0, 1, &k(), &Policy::default(), 1, 5_000);
         assert!(bus.head(2).is_none(), "the budget covered one bot");
         bus.hint(2);
-        bus.sweep(&v, 1, 1, &k(), 1, 5_000);
+        bus.sweep(&v, 1, 1, &k(), &Policy::default(), 1, 5_000);
         // the hint makes bot 2 due while bot 1's plan is fresh: the one replan of this sweep is
         // bot 2's
         assert!(bus.head(2).is_some(), "the hinted bot is replanned");
@@ -325,9 +356,9 @@ mod tests {
     fn shards_split_the_order_without_changing_the_result() {
         let v = views((1..=8).map(|id| (id, 20)));
         let one = Bus::new();
-        one.sweep(&v, 0, 100, &k(), 1, 5_000);
+        one.sweep(&v, 0, 100, &k(), &Policy::default(), 1, 5_000);
         let four = Bus::new();
-        four.sweep(&v, 0, 100, &k(), 4, 5_000);
+        four.sweep(&v, 0, 100, &k(), &Policy::default(), 4, 5_000);
         for id in 1..=8 {
             let a = one.head(id).unwrap();
             let b = four.head(id).unwrap();
@@ -338,13 +369,50 @@ mod tests {
     #[test]
     fn bots_that_leave_are_forgotten() {
         let bus = Bus::new();
-        bus.sweep(&views([(1, 20)]), 0, 10, &k(), 1, 5_000);
+        bus.sweep(&views([(1, 20)]), 0, 10, &k(), &Policy::default(), 1, 5_000);
         assert!(bus.head(1).is_some());
         // bot 1 is gone from the hub: its queue lives FORGET_AFTER_MS, then goes
-        bus.sweep(&views([] as [(u32, u8); 0]), 30_000, 10, &k(), 1, 5_000);
+        bus.sweep(
+            &views([] as [(u32, u8); 0]),
+            30_000,
+            10,
+            &k(),
+            &Policy::default(),
+            1,
+            5_000,
+        );
         assert!(bus.head(1).is_some());
-        bus.sweep(&views([] as [(u32, u8); 0]), 120_000, 10, &k(), 1, 5_000);
+        bus.sweep(
+            &views([] as [(u32, u8); 0]),
+            120_000,
+            10,
+            &k(),
+            &Policy::default(),
+            1,
+            5_000,
+        );
         assert!(bus.head(1).is_none());
+    }
+
+    #[test]
+    fn an_observed_gear_gap_reaches_the_next_plan() {
+        let bus = Bus::new();
+        assert_eq!(bus.gear_gap_of(1), 0.0, "nothing said yet");
+        // a bot the sweep has never seen keeps its observation for its first plan
+        bus.observe(1, 0.9);
+        assert_eq!(bus.gear_gap_of(1), 0.9);
+        bus.sweep(&views([(1, 20)]), 0, 10, &k(), &Policy::default(), 1, 5_000);
+        // the plan the sweep wrote ranks the gear goal as earning work: the executor's report
+        // made it to the planner even though the collected view said nothing
+        let mut seen = Vec::new();
+        while let Some(i) = bus.next_intent(1) {
+            seen.push(i);
+        }
+        let gear = seen.iter().find(|i| i.kind == GoalKind::Gear).unwrap();
+        assert_eq!(gear.priority, planner::prio::EARN);
+        // clamped into 0..=1
+        bus.observe(1, 7.0);
+        assert_eq!(bus.gear_gap_of(1), 1.0);
     }
 
     #[test]
@@ -352,7 +420,7 @@ mod tests {
         let bus = Bus::new();
         let v = views((1..=300).map(|id| (id, 20)));
         let started = std::time::Instant::now();
-        bus.sweep(&v, 0, 1_000, &k(), 1, 5_000);
+        bus.sweep(&v, 0, 1_000, &k(), &Policy::default(), 1, 5_000);
         let took = started.elapsed();
         assert!(
             took.as_millis() < 100,

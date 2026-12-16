@@ -586,7 +586,7 @@ impl BotHub for MockHub {
                 })
                 .collect(),
             extra: vec![
-                ("Persona".into(), "quester 0.7, duelist 0.3".into()),
+                ("Persona".into(), "quester 0.7, pvp 0.3".into()),
                 ("Brain tick".into(), "250 ms".into()),
                 ("Entities in view".into(), format!("{}", 5 + id % 17)),
                 ("Notes".into(), "<b>not html</b> & \"quotes\"".into()),

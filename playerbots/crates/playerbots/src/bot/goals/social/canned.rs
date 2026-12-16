@@ -131,7 +131,7 @@ const QUESTER: &[(Intent, &[&str])] = &[
         &["just chasing the next quest, you know how it goes"],
     ),
 ];
-const DUELIST: &[(Intent, &[&str])] = &[
+const PVP: &[(Intent, &[&str])] = &[
     (
         Intent::Greet,
         &[
@@ -185,7 +185,7 @@ const HOMEBODY: &[(Intent, &[&str])] = &[
 fn flavour(dominant: &str, intent: Intent) -> &'static [&'static str] {
     let table = match dominant {
         "quester" => QUESTER,
-        "duelist" => DUELIST,
+        "pvp" => PVP,
         "trader" => TRADER,
         "merchant" => MERCHANT,
         "homebody" => HOMEBODY,
@@ -368,7 +368,7 @@ mod tests {
         ];
         for i in intents {
             let mut lines: Vec<&str> = generic(i).to_vec();
-            for t in ["quester", "duelist", "trader", "merchant", "homebody"] {
+            for t in ["quester", "pvp", "trader", "merchant", "homebody"] {
                 lines.extend(flavour(t, i));
             }
             assert!(lines.len() >= 4, "{i:?}");
@@ -407,7 +407,7 @@ mod tests {
         let mut recent = Recent::default();
         let mut seen_flavour = false;
         for _ in 0..80 {
-            let line = reply(Intent::Greet, "duelist", "Bob", &mut recent, &mut rng);
+            let line = reply(Intent::Greet, "pvp", "Bob", &mut recent, &mut rng);
             seen_flavour |= line.contains("duel") || line.contains("fight");
         }
         assert!(seen_flavour);
