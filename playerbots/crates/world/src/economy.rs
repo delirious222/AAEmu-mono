@@ -290,6 +290,11 @@ impl Economy {
         self.crafts.get(id)
     }
 
+    /// Every recipe, in ascending id order.
+    pub fn crafts(&self) -> &[Craft] {
+        self.crafts.values()
+    }
+
     /// Number of recipes with a product.
     pub fn craft_count(&self) -> usize {
         self.crafts.len()

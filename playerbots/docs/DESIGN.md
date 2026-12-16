@@ -72,7 +72,7 @@ aa-world` (only for shared baked file types); nothing else depends on anything i
 
 Each bot has a **persona**: an archetype (class + rotation, from the original's
 `BotArchetypes.json`/`BotRotations`) and a temperament of personality traits (quester, combat,
-duelist, trader, merchant, homebody, fisher, crafter, sailor, farmer, socialite — see
+pvp, trader, merchant, homebody, fisher, crafter, sailor, farmer, socialite — see
 [Personality traits drive the goals](#personality-traits-drive-the-goals-rosterrs-behavior-goal_drive)).
 A utility scorer picks the next goal when the current one finishes or fails; the
 optional LLM director may plan among the same eligible goals (and concrete variants of them)
@@ -1650,19 +1650,32 @@ stays conversational — chat with the owner, personality lines).
 
 * **Knowledge** (`central/knowledge.rs`): read once at startup from the baked world — which zones
   have quests and at what levels (`quest::atlas`, the same table the quest goal uses, so the two
-  never disagree), from which level a trade pack can be crafted, up to which level quests exist.
+  never disagree), from which level a trade pack can be crafted, up to which level quests exist;
+  the **craft tree** (every bench recipe flattened: product, craft level, benches, the required
+  doodad, the materials that have recipes of their own) and the **gear sources** (per ten-level
+  band: the highest item level a merchant sells, and whether a bench makes a piece of the band).
 * **Rules** (`central/planner.rs`): pure and deterministic, priority first — survive (rest when
   hurt; a dead bot gets no intents, the local death flow owns it), level (quests while the game
   has them — with a *repatriate* reason when the zone the bot stands in no longer fits its level;
   grind beyond that or for the fighters), earn (a trade pack for a merchant of the craft level,
-  an auction visit for a seller, gear), live (fishing, housing, sailing, farming — by
-  temperament), fill (wander, rest — the always-possible tail). A kind the bot failed recently
-  sinks to the tail for a while. Same view in, same queue out.
+  an auction visit for a seller, **gear by need**: the executor reports how far the bot's worn
+  set is behind its tier, and only a real gap ranks the gear goal as earning work — otherwise it
+  is a low keep-busy pass), live (fishing, housing, sailing, farming, **crafting** — a crafter
+  gets the top recipe its level has reached, pointed at by an intent *focus* the executor hands
+  the crafting goal as its item; when that recipe is cast on a placed workbench and the bot has
+  no house, the house is planned first: the chain materials → place → cast, not one doomed cast;
+  a trader or socialite looks for a deal), **fight by taste** (a moderate `pvp` trait duels, a
+  high one also takes the zone wars, the ganks and the sieges — always inside the `[pvp]`
+  switches, which the planner receives as a *policy* and the goals re-check at start), fill
+  (wander, rest — the always-possible tail). A kind the bot failed recently sinks to the tail for
+  a while, and no kind is queued twice. Same view in, same queue out.
 * **Bus** (`central/bus.rs`): per-bot queues on the hub. The sweep every `tick_ms` (default
   100 ms) refreshes every bot's status and replans up to `replan_per_tick` bots round-robin (a
   full 300-bot cycle in under a second at the defaults; a situation change — a new zone, hurt —
-  replans a bot out of turn). `max_shards` splits the order into groups, ready for per-shard
-  workers; a sweep that exceeds its tick budget warns in the log.
+  replans a bot out of turn). The executor's gear reports (`Bus::observe`, every 30 s and at once
+  when a gear pass ends) are folded into the view before the plan. `max_shards` splits the order
+  into groups, ready for per-shard workers; a sweep that exceeds its tick budget warns in the
+  log.
 * **Executor** (`bot/brain.rs`): the brain takes the queue head, starts the goal, and reports how
   it ended. An intent that is not runnable now (cooling down, gated, a pack in hand) is skipped
   for the next one and returns with the next plan. A head that outranks the running goal by more
@@ -1678,16 +1691,18 @@ scoring; the bus stays empty and nothing else changes.
 
 The per-goal weights in the config (`quest = 1.0`, `grind = 0.1`, ...) are gone as a source of
 truth. Every bot's **temperament** in the roster now carries the full trait set — `quester`,
-`combat`, `duelist`, `trader`, `merchant`, `homebody`, `fisher`, `crafter`, `sailor`, `farmer`,
+`combat`, `pvp`, `trader`, `merchant`, `homebody`, `fisher`, `crafter`, `sailor`, `farmer`,
 `socialite` — and `brain::base_weights` derives every goal's weight from it, each with a floor:
 
 - Quest `d·(0.25 + 1.5·quester + 0.2·combat)`, Grind `d·(0.15 + 1.2·combat + 0.3·(1−quester))`,
-  Duel `d·(0.1 + 1.5·duelist)`, Trade `d·(0.1 + 1.2·trader + 0.5·socialite)`,
+  Duel `d·(0.1 + 1.5·pvp)`, Trade `d·(0.1 + 1.2·trader + 0.5·socialite)`,
   TradeRun `d·(0.1 + 1.4·merchant)`, Housing `d·(0.1 + 1.1·homebody)`,
   Crafting `d·(0.2 + 1.3·crafter)`, Rest/Wander `d·(0.3 + …·homebody)`.
 - The goals that score themselves read the traits directly: sailing weighs the `sailor` and
   `merchant` traits, farm runs the `farmer` and `merchant` ones, fishing the `fisher` one,
-  ganks and war zones the `duelist`, auction visits the `merchant`, dungeon trips the `duelist`.
+  ganks and war zones the `pvp`, auction visits the `merchant`, dungeon trips the `pvp`. The
+  `pvp` trait is the old `duelist` widened: it now drives every kind of pvp play (roster format
+  version 3; the value carries over through a serde alias, so a bot keeps its personality).
 - `behavior.goal_drive` (0..=2, default 1) dials the whole brain — base-weighted and
   self-scoring goals alike; 0 switches it off. The old weight keys are still parsed but ignored.
 

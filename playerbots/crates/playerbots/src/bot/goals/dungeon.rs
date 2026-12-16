@@ -172,7 +172,7 @@ pub fn base_weight(behavior: &BehaviorCfg, temper: &Temperament) -> f32 {
     if !behavior.dungeons {
         return 0.0;
     }
-    0.25 * (0.3 + 1.4 * temper.duelist)
+    0.25 * (0.3 + 1.4 * temper.pvp)
 }
 
 /// What the scoring looks at.
@@ -415,11 +415,11 @@ mod tests {
             ..BehaviorCfg::default()
         };
         let fighter = Temperament {
-            duelist: 0.9,
+            pvp: 0.9,
             ..Temperament::NEUTRAL
         };
         let homebody = Temperament {
-            duelist: 0.1,
+            pvp: 0.1,
             ..Temperament::NEUTRAL
         };
         assert!(base_weight(&on, &fighter) > 2.0 * base_weight(&on, &homebody));

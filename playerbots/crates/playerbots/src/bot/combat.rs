@@ -928,9 +928,9 @@ impl Combat {
         let now = ctx.now_ms;
         let idle = !ctx.combat.busy()
             && ctx.state.me.hp_pct() >= DUEL_MIN_HP_PCT
-            // (the temperament decides: only a duelist answers challenges, the old
+            // (the temperament decides: only a pvp-loving bot answers challenges, the old
             // `behavior.duel` weight is no longer read)
-            && ctx.persona.temper.duelist > 0.0;
+            && ctx.persona.temper.pvp > 0.0;
         match ctx.combat.duel.answer(now, idle, ctx.rng) {
             Answer::Accept(challenger) => {
                 ctx.log.say(format!(

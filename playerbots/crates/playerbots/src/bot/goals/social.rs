@@ -289,7 +289,7 @@ pub struct Facts<'a> {
     pub race: &'a str,
     /// Class build name.
     pub class: &'a str,
-    /// Dominant temperament trait (`quester`, `duelist`, ...).
+    /// Dominant temperament trait (`quester`, `pvp`, ...).
     pub dominant: &'static str,
     /// The full trait set (the director's prompt shows the strongest of them).
     pub temper: &'a crate::roster::Temperament,
@@ -344,7 +344,7 @@ pub fn temperament_text(dominant: &str) -> &'static str {
     match dominant {
         "quester" => "cheerful quester, always chasing the next quest",
         "combat" => "battle-hungry, always up for a scrap",
-        "duelist" => "competitive and proud, loves a good duel",
+        "pvp" => "competitive and proud, loves a good fight",
         "trader" => "chatty haggler who loves a good deal",
         "merchant" => "practical trade-pack runner, business first",
         "homebody" => "laid-back homebody who likes a quiet corner",

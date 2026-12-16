@@ -743,7 +743,10 @@ pub async fn monitor(
                         gpu_layers: 0,
                         context: (sizing.context / 2).max(512),
                     };
-                    if restart(&mut *handle, s, cfg.local_threads, cache).await.is_ok() {
+                    if restart(&mut *handle, s, cfg.local_threads, cache)
+                        .await
+                        .is_ok()
+                    {
                         cpu = true;
                         tracing::info!("the local LLM is ready again, on the CPU");
                     } else {
