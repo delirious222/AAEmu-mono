@@ -396,6 +396,9 @@ pub struct Hub {
     pub pop: Population,
     /// What every bot remembers between runs, see [`crate::journal`].
     pub journal: Arc<crate::journal::JournalBook>,
+    /// The central expert brain's queues (see [`crate::central`]); empty unless
+    /// `[central] enabled`. The sweep task writes it, the bot brains read their own entry.
+    pub central: crate::central::Bus,
     /// Recent confirmed market prices shared across guild members.
     pub market_prices: crate::bot::guild::prices::Prices,
     /// Recent, server-confirmed trade-pack attacks eligible for bounty patrols.
@@ -442,6 +445,7 @@ impl Hub {
             supervisor: p.supervisor,
             llm: p.llm,
             pop: Population::inert(),
+            central: crate::central::Bus::new(),
             journal: Arc::new(crate::journal::JournalBook::memory()),
             market_prices: Default::default(),
             bounties: Default::default(),

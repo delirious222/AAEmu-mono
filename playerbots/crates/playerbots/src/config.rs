@@ -74,6 +74,46 @@ pub struct Config {
     pub social: SocialCfg,
     /// Server issue reports: what the bots tell the team about the server.
     pub issues: IssuesCfg,
+    /// The central expert brain (one planner for every bot, the local brains as executors).
+    pub central: CentralCfg,
+}
+
+/// `[central]`: the central expert brain. One deterministic planner plans for every bot; the
+/// local brains execute its queues. See `crates/playerbots/src/central`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CentralCfg {
+    /// The central plans and the local scoring stands down.
+    pub enabled: bool,
+    /// The sweep period: every bot's queue is refreshed at least this often (10 Hz by default;
+    /// below 30 ms is wasted work).
+    pub tick_ms: u64,
+    /// Bots replanned per sweep (round-robin over the roster; the statuses and priorities
+    /// refresh every sweep for all). With 300 bots and the default 40 at 10 Hz, a bot's plan is
+    /// at most about a second old, and a situation change (a new zone, hurt) replans it out of
+    /// turn.
+    pub replan_per_tick: u32,
+    /// How old a bot's plan may get before the sweep must replan it.
+    pub replan_ms: u64,
+    /// The sweep work is split into this many groups (1 = one worker; raise only if a sweep ever
+    /// exceeds its tick budget, the log warns when it does).
+    pub max_shards: u32,
+    /// A queue head more urgent than the running goal by this much interrupts it (0 = never
+    /// interrupt, only queue).
+    pub preempt_gap: u8,
+}
+
+impl Default for CentralCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            tick_ms: 100,
+            replan_per_tick: 40,
+            replan_ms: 1_000,
+            max_shards: 1,
+            preempt_gap: 20,
+        }
+    }
 }
 
 /// `[server]`: how to reach the login server and name the accounts.
