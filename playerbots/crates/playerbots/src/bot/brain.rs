@@ -60,6 +60,9 @@ const CENTRAL_IDLE_MS: u64 = 200;
 /// How often the brain reports its gear deficit to the central while all is quiet (a gear goal
 /// ending reports at once).
 const GEAR_REPORT_MS: u64 = 30_000;
+/// The "nothing runnable of the queue" log line is throttled to this (an empty queue between
+/// two sweeps is normal, the line is only for a bot that would otherwise stand idle).
+const FALLBACK_SAY_MS: u64 = 60_000;
 
 /// Whether a running goal of `kind` may be interrupted by a more urgent intent of the central
 /// queue: everything but the goals that cannot be put down mid-way, and never while the bot
@@ -338,9 +341,13 @@ pub struct Brain {
     central_run: (u64, u8),
     /// The zone the bot stood in when the bus last heard of it (a change hints a replan).
     central_zone: Option<u16>,
-    /// When the bot next reports its gear deficit to the central (the bus plans the gear goal
-    /// by it); 0 = due at once.
-    gear_report_ms: u64,
+    /// When the bot last reported its gear deficit to the central, as the low 32 bits of the bot
+    /// clock (the bus plans the gear goal by it); starts overdue so the first report is due at
+    /// once.
+    gear_report_ms: u32,
+    /// When the "nothing runnable" fallback last said something in the log, as the low 32 bits
+    /// of the bot clock (the line is throttled: an empty queue between two sweeps is normal).
+    central_fallback_ms: u32,
 }
 
 impl Brain {
@@ -366,7 +373,8 @@ impl Brain {
             ext: None,
             central_run: (0, 0),
             central_zone: None,
-            gear_report_ms: 0,
+            gear_report_ms: (GEAR_REPORT_MS as u32).wrapping_neg(),
+            central_fallback_ms: 0,
         }
     }
 
@@ -638,8 +646,8 @@ impl Brain {
             }
             // the gear report keeps the central's gear rule honest: how far the worn set is
             // behind the tier, on the bot's own clock (cheap: a pass over the worn slots)
-            if now >= self.gear_report_ms {
-                self.gear_report_ms = now + GEAR_REPORT_MS;
+            if (now as u32).wrapping_sub(self.gear_report_ms) >= GEAR_REPORT_MS as u32 {
+                self.gear_report_ms = now as u32;
                 let gap = super::gear::deficit_now(ctx);
                 ctx.hub.central.observe(ctx.persona.id, gap);
             }
@@ -792,7 +800,7 @@ impl Brain {
                 ctx.hub
                     .central
                     .observe(ctx.persona.id, super::gear::deficit_now(ctx));
-                self.gear_report_ms = ctx.now_ms + GEAR_REPORT_MS;
+                self.gear_report_ms = ctx.now_ms as u32;
             }
             // the queue flows: the next intent starts after a short breath, not the scoring's gap
             self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, 100, 300);
@@ -906,7 +914,29 @@ impl Brain {
             ctx.hub.central.started(id, intent.seq);
             return;
         }
-        // nothing to run: stand easy until the sweep has refilled the queue
+        // The queue is empty or nothing in it is runnable (every intent cooling down, gated or
+        // kept out by a pack). The invariant says a bot never stands without a goal, so the
+        // executor falls back to the harmless filler the scoring mode would pick — at priority
+        // 0, so any real intent preempts it as soon as the sweep refills the queue. A pack
+        // carrier rests instead of wandering off (only its trade run may move it).
+        let filler = if pack_busy || ctx.state.me.hp_pct() < 90 {
+            GoalKind::Rest
+        } else {
+            GoalKind::Wander
+        };
+        if !self.is_disabled(filler) && !self.cooldown_until.active(filler, now) {
+            if (now as u32).wrapping_sub(self.central_fallback_ms) > FALLBACK_SAY_MS as u32 {
+                self.central_fallback_ms = now as u32;
+                ctx.log.say(format!(
+                    "central: nothing runnable of the queue; {} until it refills",
+                    filler.name()
+                ));
+            }
+            self.central_run = (0, 0);
+            self.start_goal_with(ctx, filler, None, None);
+            return;
+        }
+        // even the filler cannot run (cooling down): stand easy until the sweep refills
         self.next_think_ms = now + CENTRAL_IDLE_MS;
     }
 

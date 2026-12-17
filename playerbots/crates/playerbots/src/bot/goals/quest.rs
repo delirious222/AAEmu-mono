@@ -1484,6 +1484,9 @@ impl Inner {
                 })
                 .count();
         if others > 0 && slot.idx < objective::MAX_SLOTS {
+            // The strike counts for this objective too (see [`OBJECTIVE_FAILS_TO_QUARANTINE`]):
+            // an objective that keeps stalling is given up on for good, even when others carry on.
+            self.record_failure(ctx, Failure::NoProgress);
             self.skip |= 1 << slot.idx;
             ctx.log.say(format!(
                 "quest {}: objective {} made no progress; trying another",
@@ -2000,7 +2003,18 @@ impl Inner {
             .world
             .quest(q)
             .map_or((false, ""), |x| (x.story, &*x.name));
-        let verdict = mem(ctx.state).fail(q, why, story, now);
+        // While the goal works a concrete objective, its failures count for that objective:
+        // the same one failing again and again (a cast the server refuses, a drop that never
+        // comes) is the quest being beyond this bot, see [`OBJECTIVE_FAILS_TO_QUARANTINE`].
+        // A crowd is nobody's fault and does not strike the objective.
+        let verdict = if self.mode == Mode::Work
+            && usize::from(self.obj) < objective::MAX_SLOTS
+            && why != Failure::Crowded
+        {
+            mem(ctx.state).fail_objective(q, self.obj, why, story, now)
+        } else {
+            mem(ctx.state).fail(q, why, story, now)
+        };
         let until = (verdict.until().saturating_sub(now)) / 1000;
         let shown = detail.map_or_else(|| why.to_string(), str::to_owned);
         ctx.log.say(match verdict {

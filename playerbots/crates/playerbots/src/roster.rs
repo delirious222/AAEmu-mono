@@ -959,7 +959,7 @@ mod tests {
             "temperament":{"quester":0.2,"duelist":0.85,"combat":0.4,"trader":0.1,
             "merchant":0.3,"homebody":0.6,"fisher":0.2,"crafter":0.5,"sailor":0.7,
             "farmer":0.4,"socialite":0.9}}]}"#;
-        let r = Roster::from_json(&old).unwrap();
+        let r = Roster::from_json(old).unwrap();
         let t = &r.get(11).unwrap().temperament;
         // the alias reads the old key: the value survives the rename
         assert_eq!(t.pvp, 0.85);
