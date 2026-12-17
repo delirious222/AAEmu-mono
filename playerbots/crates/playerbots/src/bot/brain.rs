@@ -292,6 +292,14 @@ impl Cooldowns {
             .as_ref()
             .is_some_and(|t| now_ms < u64::from(t[kind.index()]) * 1000)
     }
+
+    /// When the rest of `kind` ends, while it is resting at the bot clock `now_ms`.
+    fn until(&self, kind: GoalKind, now_ms: u64) -> Option<u64> {
+        self.0
+            .as_ref()
+            .map(|t| u64::from(t[kind.index()]) * 1000)
+            .filter(|&until| now_ms < until)
+    }
 }
 
 /// The chat duty and the director of one bot. Created at the first tick, so a bot that has not
@@ -919,12 +927,24 @@ impl Brain {
         // executor falls back to the harmless filler the scoring mode would pick — at priority
         // 0, so any real intent preempts it as soon as the sweep refills the queue. A pack
         // carrier rests instead of wandering off (only its trade run may move it).
-        let filler = if pack_busy || ctx.state.me.hp_pct() < 90 {
+        let hurt = ctx.state.me.hp_pct() < 90;
+        let mut filler = if pack_busy || hurt {
             GoalKind::Rest
         } else {
             GoalKind::Wander
         };
-        if !self.is_disabled(filler) && !self.cooldown_until.active(filler, now) {
+        let can = |kind: GoalKind, this: &Self| {
+            !this.is_disabled(kind) && !this.cooldown_until.active(kind, now)
+        };
+        if !can(filler, self) {
+            // the natural filler is disabled or resting after a failure: the other one takes the
+            // shift (a bot that is fine may as well stroll while its rest cooldown runs out)
+            filler = match filler {
+                GoalKind::Wander => GoalKind::Rest,
+                _ => GoalKind::Wander,
+            };
+        }
+        if can(filler, self) {
             if (now as u32).wrapping_sub(self.central_fallback_ms) > FALLBACK_SAY_MS as u32 {
                 self.central_fallback_ms = now as u32;
                 ctx.log.say(format!(
@@ -933,11 +953,50 @@ impl Brain {
                 ));
             }
             self.central_run = (0, 0);
-            self.start_goal_with(ctx, filler, None, None);
+            // the filler moves: a settlement stop (a hangout, then the market), else a stroll
+            // point a few hundred metres out — a filler that stood still would read as an idle
+            // bot (see `filler_dest`)
+            let args = (filler == GoalKind::Wander)
+                .then(|| Self::filler_dest(ctx))
+                .flatten()
+                .map(|dest| {
+                    Box::new(GoalArgs {
+                        dest: Some(dest),
+                        ..GoalArgs::default()
+                    })
+                });
+            self.start_goal_with(ctx, filler, None, args);
             return;
         }
-        // even the filler cannot run (cooling down): stand easy until the sweep refills
-        self.next_think_ms = now + CENTRAL_IDLE_MS;
+        // even the fillers cannot run (both cooling down): wake when the sooner of them ends —
+        // not a bare idle wait, or the bot would be seen without a goal until then
+        let wake = self
+            .cooldown_until
+            .until(GoalKind::Wander, now)
+            .into_iter()
+            .chain(self.cooldown_until.until(GoalKind::Rest, now))
+            .min()
+            .unwrap_or(now + CENTRAL_IDLE_MS);
+        self.next_think_ms = wake + 100;
+    }
+
+    /// Where the "nothing runnable" filler walks to: a settlement stop (a hangout, then the
+    /// market), else a stroll point 200–600 m out. A bot standing in a zone at war gets the
+    /// place with quests instead (`plan_target`): every stroll point it could pick there is in
+    /// the war zone, the wander goal would fail at once and the bot would stand goal-less while
+    /// the cooldown runs.
+    fn filler_dest(ctx: &mut Ctx<'_>) -> Option<[f32; 2]> {
+        let [x, y, z] = ctx.state.me.pos;
+        if ctx.in_war_zone(x, y) {
+            return super::goals::quest::plan_target(ctx).map(|d| [d.x, d.y]);
+        }
+        super::goals::wander::settlement_hangout(ctx)
+            .or_else(|| super::goals::wander::settlement_market(ctx))
+            .or_else(|| {
+                super::goals::random_point(ctx.world, ctx.rng, [x, y, z], 200.0, 600.0, 8)
+                    .map(|(a, b)| [a, b])
+            })
+            .filter(|p| !ctx.in_war_zone(p[0], p[1]))
     }
 
     /// The central mode's interruption: a queue head that outranks the running goal by more than
@@ -1707,6 +1766,17 @@ mod tests {
             last: None,
             blocked: 0,
         }
+    }
+
+    #[test]
+    fn a_cooldown_reports_when_it_ends() {
+        let mut c = Cooldowns::default();
+        assert_eq!(c.until(GoalKind::Wander, 1_000), None);
+        c.set(GoalKind::Wander, 61_000);
+        assert_eq!(c.until(GoalKind::Wander, 1_000), Some(61_000));
+        assert_eq!(c.until(GoalKind::Wander, 61_000), None);
+        // the other kinds stay free
+        assert_eq!(c.until(GoalKind::Rest, 1_000), None);
     }
 
     fn base() -> [f32; GoalKind::COUNT] {

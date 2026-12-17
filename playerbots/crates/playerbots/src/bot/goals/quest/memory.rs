@@ -150,6 +150,10 @@ pub struct Memory {
     stalls: SmallVec<[(u32, u8, u8); 2]>,
     /// Quests this bot turned in since it connected.
     pub completed: u32,
+    /// The zone the bot last turned a quest in: the pick passes that hub over while another
+    /// offers (see `select::Candidate::avoid`), so the bots of a hub scatter instead of
+    /// chaining quest after quest on the same spots.
+    pub last_zone: Option<u16>,
     /// Quests this bot accepted since it connected.
     pub accepted: u32,
     /// Failures since it connected.

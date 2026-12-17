@@ -1687,9 +1687,16 @@ stays conversational — chat with the owner, personality lines).
 Two invariants keep a queue-fed bot never stuck: the queue is refilled by the next sweep, and
 while it is empty (or every intent in it is unrunnable right now) the executor falls back to a
 wander or a rest at priority 0, so the bot is never goal-less — any queue head preempts the
-filler. On the quest side, a goal-level skip is not enough when one *objective* is the blocker
-(a "use item" step the server never credits, say): the memory keeps per-(quest, objective)
-strikes, and three strikes of any kind quarantine that objective's quest for good, exactly like
+filler. The filler *moves*: a settlement stop (a hangout, then the market), else a stroll point
+200–600 m out, and for a bot in a zone at war the place with quests — a filler that stood still
+would read as an idle bot. When both fillers rest after failures, the bot wakes at the sooner
+cooldown's end instead of standing goal-less. The pick also alternates hubs: the zone of the
+last turn-in is passed over while another zone offers a quest of the same rank, so the bots of a
+hub scatter instead of chaining quest after quest on the same spots. On the quest side, a
+goal-level skip is not enough when one *objective* is the blocker (a "use item" step the server
+never credits, a target in the water the navmesh cannot reach, a plant that never respawns): the
+memory keeps per-(quest, objective) strikes — any four-minute stretch without progress counts as
+one — and three strikes of any kind quarantine that objective's quest for good, exactly like
 an unsupported quest.
 
 `enabled = false` (the default in the example config) gives the decision back to the per-bot

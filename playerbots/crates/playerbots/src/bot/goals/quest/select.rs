@@ -58,6 +58,10 @@ pub struct Candidate {
     /// Far below the bot's level ([`super::progress::trivial`]): done after everything else, and
     /// not at all when a better place is known.
     pub trivial: bool,
+    /// In the zone of the last quest the bot turned in: passed over while any other quest of the
+    /// same rank offers elsewhere (a hub that just emptied its turn-ins keeps the bot standing in
+    /// it otherwise, and every bot of the cluster with it).
+    pub avoid: bool,
     /// Story chapter.
     pub chapter: u16,
     /// Position in the chapter.
@@ -134,6 +138,7 @@ pub fn order(a: &Candidate, b: &Candidate) -> Ordering {
             }
         })
         .then_with(|| a.trivial.cmp(&b.trivial))
+        .then_with(|| a.avoid.cmp(&b.avoid))
         .then_with(|| a.dist.total_cmp(&b.dist))
         .then_with(|| a.quest.cmp(&b.quest))
 }
@@ -152,6 +157,7 @@ mod tests {
             event: false,
             story,
             trivial: false,
+            avoid: false,
             chapter,
             idx,
         }
@@ -169,6 +175,24 @@ mod tests {
             v.iter().map(|c| c.quest).collect::<Vec<_>>(),
             vec![2531, 2532, 330, 251]
         );
+    }
+
+    #[test]
+    fn the_hub_of_the_last_turn_in_comes_after_another_zone() {
+        // same rank: the quest in the zone the bot just turned a quest in loses to one farther
+        // away in another zone, but keeps its place against nothing at all
+        let here = Candidate {
+            avoid: true,
+            ..cand(330, false, 0, 0, 20.0)
+        };
+        let away = cand(251, false, 0, 0, 900.0);
+        assert_eq!(order(&away, &here), Ordering::Less);
+        assert_eq!(order(&here, &away), Ordering::Greater);
+        let also_here = Candidate {
+            avoid: true,
+            ..cand(252, false, 0, 0, 40.0)
+        };
+        assert_eq!(order(&here, &also_here), Ordering::Less);
     }
 
     #[test]

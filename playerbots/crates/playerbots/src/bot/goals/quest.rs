@@ -1056,6 +1056,7 @@ impl Inner {
         let level = state.me.level;
         let me = state.me.pos;
         let center = Vec3::new(me[0], me[1], me[2]);
+        let avoid_zone = state.quest_mem.as_ref().and_then(|m| m.last_zone);
         with_eligibility(
             world,
             state,
@@ -1075,6 +1076,10 @@ impl Inner {
                         return;
                     }
                     let dist = ((p.x - me[0]).powi(2) + (p.y - me[1]).powi(2)).sqrt();
+                    // The hub the last turn-in happened in is passed over while another offers
+                    // (see `Candidate::avoid`): quests chain there otherwise, and the bots that
+                    // work the same hub cluster on the same spots.
+                    let avoid = avoid_zone.is_some_and(|z| world.zone_key_at(p.x, p.y) == Some(z));
                     // Cheap checks first; the data checks run only for a quest that would win.
                     let cand = Candidate {
                         quest: quest_id,
@@ -1084,6 +1089,7 @@ impl Inner {
                         event: quest.category == select::EVENT_CATEGORY,
                         story: quest.story,
                         trivial: progress::trivial(level, quest.level, quest.story),
+                        avoid,
                         chapter: quest.chapter_idx,
                         idx: quest.quest_idx,
                     };
@@ -1448,7 +1454,12 @@ impl Inner {
     }
 
     fn completed(&mut self, ctx: &mut Ctx<'_>, q: u32) {
-        mem(ctx.state).success(q);
+        // the hub of this turn-in is the one the next pick avoids while another offers
+        let [x, y, _] = ctx.state.me.pos;
+        let zone = ctx.world.zone_key_at(x, y);
+        let m = mem(ctx.state);
+        m.success(q);
+        m.last_zone = zone;
         let name = quest_name(ctx.world, q);
         let level = ctx.state.me.level;
         ctx.log
