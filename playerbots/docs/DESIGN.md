@@ -1684,6 +1684,14 @@ stays conversational — chat with the owner, personality lines).
   reflex keeps running: combat, survival, potions, chat, incoming trades, the goal duties
   (events, deliveries, market deals).
 
+Two invariants keep a queue-fed bot never stuck: the queue is refilled by the next sweep, and
+while it is empty (or every intent in it is unrunnable right now) the executor falls back to a
+wander or a rest at priority 0, so the bot is never goal-less — any queue head preempts the
+filler. On the quest side, a goal-level skip is not enough when one *objective* is the blocker
+(a "use item" step the server never credits, say): the memory keeps per-(quest, objective)
+strikes, and three strikes of any kind quarantine that objective's quest for good, exactly like
+an unsupported quest.
+
 `enabled = false` (the default in the example config) gives the decision back to the per-bot
 scoring; the bus stays empty and nothing else changes.
 

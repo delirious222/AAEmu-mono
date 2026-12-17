@@ -25,6 +25,11 @@ use super::progress::Progress;
 pub const BACKOFF_STEPS_MS: [u64; 3] = [30_000, 120_000, 480_000];
 /// Failures in a row after which a side quest is quarantined (after the three waits above).
 pub const FAILS_TO_QUARANTINE: u8 = BACKOFF_STEPS_MS.len() as u8 + 1;
+/// Failures of the *same objective* after which the quest is given up on for good: an
+/// objective that keeps failing whatever the reason (a cast the server refuses, a drop that
+/// never comes, a target that never counts) is beyond this bot — retrying it forever only
+/// parks the bot at the same spot.
+pub const OBJECTIVE_FAILS_TO_QUARANTINE: u8 = 3;
 /// How long a side quest stays quarantined: for the rest of the session (the memory lives in the
 /// bot state and is dropped on a reconnect).
 pub const QUARANTINE_MS: u64 = u64::MAX;
@@ -139,6 +144,10 @@ struct Entry {
 #[derive(Debug, Default, Clone)]
 pub struct Memory {
     entries: SmallVec<[Entry; 4]>,
+    /// Failures counted per `(quest, objective index)` across the goal's runs: a quest that
+    /// keeps failing on the same objective is quarantined after
+    /// [`OBJECTIVE_FAILS_TO_QUARANTINE`].
+    stalls: SmallVec<[(u32, u8, u8); 2]>,
     /// Quests this bot turned in since it connected.
     pub completed: u32,
     /// Quests this bot accepted since it connected.
@@ -193,9 +202,55 @@ impl Memory {
         Verdict::Backoff(e.until_ms)
     }
 
+    /// Records a failure while working objective `obj` of `quest`. The same objective failing
+    /// again and again is the quest being beyond this bot however it is looked at: after
+    /// [`OBJECTIVE_FAILS_TO_QUARANTINE`] strikes the quest is quarantined for
+    /// [`UNSUPPORTED_MS`] (and a side quest is dropped by the caller), whatever the reported
+    /// reason. A strike of one objective does not wait for the quest's own strike ladder.
+    pub fn fail_objective(
+        &mut self,
+        quest: u32,
+        obj: u8,
+        why: Failure,
+        story: bool,
+        now_ms: u64,
+    ) -> Verdict {
+        debug_assert_ne!(obj, u8::MAX);
+        let strikes = match self
+            .stalls
+            .iter_mut()
+            .find(|(q, o, _)| *q == quest && *o == obj)
+        {
+            Some((_, _, n)) => {
+                *n = n.saturating_add(1);
+                *n
+            }
+            None => {
+                if self.stalls.len() >= 8 {
+                    self.stalls.remove(0);
+                }
+                self.stalls.push((quest, obj, 1));
+                1
+            }
+        };
+        if strikes < OBJECTIVE_FAILS_TO_QUARANTINE {
+            return self.fail(quest, why, story, now_ms);
+        }
+        self.stalls.retain(|(q, _, _)| *q != quest);
+        self.failed += 1;
+        let i = self.slot(quest, why);
+        let e = &mut self.entries[i];
+        e.last = why;
+        e.fails = 0;
+        e.quarantined = true;
+        e.until_ms = now_ms.saturating_add(UNSUPPORTED_MS);
+        Verdict::Quarantine(e.until_ms)
+    }
+
     /// The quest was turned in: forget its failures.
     pub fn success(&mut self, quest: u32) {
         self.entries.retain(|e| e.quest != quest);
+        self.stalls.retain(|(q, _, _)| *q != quest);
         self.completed += 1;
     }
 
@@ -203,6 +258,7 @@ impl Memory {
     pub fn accepted(&mut self, quest: u32) {
         self.accepted += 1;
         self.entries.retain(|e| e.quest != quest);
+        self.stalls.retain(|(q, _, _)| *q != quest);
     }
 
     /// Whether the quest may be tried at `now_ms`.
@@ -361,6 +417,54 @@ mod tests {
         assert!(m.is_empty());
         assert!(m.usable(7, 0));
         assert_eq!(m.completed, 1);
+    }
+
+    #[test]
+    fn an_objective_that_keeps_failing_gives_the_quest_up_for_good() {
+        let mut m = Memory::default();
+        // two strikes: the ordinary ladder backs the quest off
+        let v = m.fail_objective(5, 0, Failure::CastRefused, false, 0);
+        assert!(matches!(v, Verdict::Backoff(_)));
+        let v = m.fail_objective(5, 0, Failure::NoProgress, false, 30_000);
+        assert!(matches!(v, Verdict::Backoff(_)));
+        // the third strike of the same objective: out for good, whatever the reason
+        let v = m.fail_objective(5, 0, Failure::MissingItem, false, 150_000);
+        assert!(matches!(v, Verdict::Quarantine(t) if t == 150_000 + UNSUPPORTED_MS));
+        assert!(m.quarantined(5, 150_001));
+        assert!(!m.usable(5, 150_001));
+        // another objective of the same quest does not inherit the strikes (and the quest is
+        // out anyway, so only the bookkeeping is checked)
+        m.stalls.retain(|(q, _, _)| *q != 5);
+        assert_eq!(
+            m.stalls.iter().filter(|(q, _, _)| *q == 5).count(),
+            0,
+            "the strike list is cleared with the quarantine"
+        );
+        // a different objective of another quest counts on its own: one strike is only a
+        // backoff, not the quarantine
+        let v = m.fail_objective(6, 2, Failure::CastRefused, false, 0);
+        assert!(matches!(v, Verdict::Backoff(_)));
+        assert!(m.quarantined(5, 150_001));
+        assert!(!m.quarantined(6, 30_001));
+        assert!(m.usable(6, 30_001));
+    }
+
+    #[test]
+    fn a_success_or_a_fresh_accept_forgets_the_objective_strikes() {
+        let mut m = Memory::default();
+        m.fail_objective(5, 0, Failure::CastRefused, false, 0);
+        m.fail_objective(5, 0, Failure::NoProgress, false, 1);
+        m.success(5);
+        assert!(m.usable(5, 0));
+        // accepted() clears too: a re-accepted quest starts its objectives with a clean slate
+        m.fail_objective(5, 1, Failure::CastRefused, false, 2);
+        m.accepted(5);
+        m.fail_objective(5, 1, Failure::CastRefused, false, 3);
+        assert!(
+            !m.quarantined(5, 3),
+            "one strike after the reset, no quarantine"
+        );
+        assert!(m.usable(5, 3 + BACKOFF_STEPS_MS[0]));
     }
 
     #[test]
