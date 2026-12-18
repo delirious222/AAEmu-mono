@@ -22,3 +22,4 @@ publish/
 /rust/crates/aaemu-*/app/Logs/
 
 __pycache__/
+Ministral-3.Q4_K_S.gguf

@@ -3,7 +3,7 @@
         "Create": {
             "Cost": 10000,
             "Level": 5,
-            "PartyMemberCount": 5
+            "PartyMemberCount": 1
         },
         "NameRegex": "^[a-zA-Zа-яА-Я ]{3,32}$",
         "RolePolicies": [

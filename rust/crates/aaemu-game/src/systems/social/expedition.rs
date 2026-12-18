@@ -793,16 +793,19 @@ pub async fn create_expedition(server: &GameServer, owner: &PlayerRef, name: &st
         return;
     }
     // ----------------- Conditions, can change this...
-    let Some(team_members) = server
+    // Solo creation (`Create.PartymemberCount` = 1): a character with no party may found a
+    // guild alone; the party-less error only applies while the configured minimum is above 1.
+    let team = server
         .systems
         .social
         .teams
-        .team_characters_of(owner.character_id)
-    else {
+        .team_characters_of(owner.character_id);
+    if team.is_none() && cfg.create.party_member_count > 1 {
         // We send the same error on number of party members when we don't have a party
         send_error(owner, error::EXPEDITION_CREATE_MEMBER);
         return;
-    };
+    }
+    let team_members: Vec<PlayerRef> = team.unwrap_or_else(|| vec![owner.clone()]);
     // The saved faction, not a temporary duel / battlefield team faction (NATION-14). The
     // sponsor list is the owner's alliance; the members must share its top-level faction, with
     // the runtime nations overlaid: a nation's top-level faction is itself, so two citizens of
