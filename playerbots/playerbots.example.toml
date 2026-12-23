@@ -740,11 +740,13 @@ max_queue_per_kind_per_day = 2
 # The central expert brain: one deterministic planner plans for every bot, the local brains
 # execute its queues (see docs/DESIGN.md, "The central brain"). With it on, the per-bot utility
 # scoring and the LLM director stand down (the LLM stays conversational: chat and personality
-# only). Off (the default): every bot scores its own goals as before.
+# only). On (the default since P6): the central planner runs, and the A/B harness in the
+# brain's metrics log reports whether it earns its keep; set `enabled = false` for the local
+# scoring instead.
 # The planner honours the guards you already set elsewhere: it queues the pvp goals (duel,
 # warzone, gank, siege) only within `[pvp] enabled` and its sub-switches, and bench work only
 # when `[crafting] enabled` with an item — the goals re-check everything at start.
-enabled = false
+enabled = true
 # The sweep period in milliseconds: every bot's queue is refreshed at least this often (10 Hz by
 # default). Below 30 ms is wasted work.
 tick_ms = 100

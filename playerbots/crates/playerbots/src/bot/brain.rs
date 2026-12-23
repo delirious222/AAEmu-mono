@@ -54,6 +54,40 @@ const MAX_FORCED_FAILS: u8 = 3;
 /// How long the answer of the eligibility predicates ([`gate`]) is reused. A level-up asks again
 /// at once.
 pub const GATE_TTL_MS: u64 = 30_000;
+/// When the central queue is empty, the brain looks again after this long (the sweep refills
+/// within `[central] tick_ms`).
+const CENTRAL_IDLE_MS: u64 = 200;
+/// How often the brain reports what it knows about itself to the central (the gear deficit,
+/// quests ready, labor, danger); a gear goal ending reports at once.
+const CENTRAL_REPORT_MS: u64 = 5_000;
+/// The "nothing runnable of the queue" log line is throttled to this (an empty queue between
+/// two sweeps is normal, the line is only for a bot that would otherwise stand idle).
+const FALLBACK_SAY_MS: u64 = 60_000;
+
+/// Whether a running goal of `kind` may be interrupted by a more urgent intent of the central
+/// queue: everything but the goals that cannot be put down mid-way, and never while the bot
+/// fights or carries a pack.
+fn central_interruptible(ctx: &Ctx<'_>, kind: GoalKind) -> bool {
+    !matches!(
+        kind,
+        GoalKind::Sail
+            | GoalKind::Dungeon
+            | GoalKind::Siege
+            | GoalKind::Warzone
+            | GoalKind::Gank
+            | GoalKind::Companion
+            | GoalKind::FieldParty
+            | GoalKind::Trade
+            | GoalKind::Market
+            | GoalKind::Work
+            | GoalKind::Wagon
+            | GoalKind::Event
+            | GoalKind::Duel
+            | GoalKind::Crafting
+    ) && !super::goals::trade_run::pack_busy(ctx)
+        && ctx.state.trade.window.is_none()
+        && !ctx.combat.busy()
+}
 
 /// The goals the bot cannot make anything of right now, as a bit per [`GoalKind::index`]. Every
 /// entry is a cheap predicate the goal's module exports; a goal without one is never gated.
@@ -403,6 +437,10 @@ struct VitalsTrack {
     was_dead: bool,
     /// The vitals the last tick computed, for the dossier (see [`central::Vitals`]).
     vitals: central::Vitals,
+    /// The level the metrics last saw, to count level-ups (see [`super::metrics`]).
+    metrics_level: u8,
+    /// When the metrics summary was last logged.
+    metrics_log_ms: u64,
 }
 
 impl Default for VitalsTrack {
@@ -414,6 +452,8 @@ impl Default for VitalsTrack {
             death_len: 0,
             was_dead: false,
             vitals: central::Vitals::default(),
+            metrics_level: 0,
+            metrics_log_ms: 0,
         }
     }
 }
@@ -446,6 +486,21 @@ pub struct Brain {
     gated: Cell<(u64, u8, GoalMask)>,
     /// Chat and director state, see [`Chat`].
     ext: Option<Box<Chat>>,
+    /// The central mode (`[central] enabled`): the seq and the priority of the queue intent the
+    /// running goal came from (0 = the goal did not come from the queue).
+    central_run: (u64, u8),
+    /// The zone the bot stood in when the bus last heard of it (a change hints a replan).
+    central_zone: Option<u16>,
+    /// When the bot last reported itself to the central, as the low 32 bits of the bot clock
+    /// (the bus plans by the report); starts overdue so the first report is due at once.
+    central_report_ms: u32,
+    /// When the "nothing runnable" fallback last said something in the log, as the low 32 bits
+    /// of the bot clock (the line is throttled: an empty queue between two sweeps is normal).
+    central_fallback_ms: u32,
+    /// HP and death tracking for the dossier's vitals (boxed, see [`VitalsTrack`]).
+    track: Box<VitalsTrack>,
+    /// Performance counters for the A/B harness (boxed, see [`super::metrics`]).
+    metrics: Box<super::metrics::BotMetrics>,
 }
 
 impl Brain {
@@ -470,6 +525,11 @@ impl Brain {
             track: Box::default(),
             gated: Cell::new((0, 0, 0)),
             ext: None,
+            central_run: (0, 0),
+            central_zone: None,
+            central_report_ms: (CENTRAL_REPORT_MS as u32).wrapping_neg(),
+            central_fallback_ms: 0,
+            metrics: Box::default(),
         }
     }
 
@@ -494,6 +554,11 @@ impl Brain {
     /// The running goal.
     pub fn goal(&self) -> Option<&Goal> {
         self.goal.as_ref()
+    }
+
+    /// This bot's performance counters (see [`super::metrics`]).
+    pub fn metrics(&self) -> &super::metrics::BotMetrics {
+        &self.metrics
     }
 
     /// The name of the running goal (`"-"` when none).
@@ -609,7 +674,8 @@ impl Brain {
             0
         };
         let dead = ctx.state.me.dead;
-        if dead && !t.was_dead {
+        let was_dead_before = t.was_dead;
+        if dead && !was_dead_before {
             if t.death_len < t.death_times.len() as u8 {
                 t.death_times[t.death_len as usize] = now_s;
                 t.death_len += 1;
@@ -628,11 +694,28 @@ impl Brain {
             hp_trend,
             deaths_recent: t.death_len,
         };
+        if dead && !was_dead_before {
+            self.metrics.as_mut().record_death();
+        }
+        let level = ctx.state.me.level;
+        if t.metrics_level != 0 && level > t.metrics_level {
+            self.metrics
+                .as_mut()
+                .record_level_ups(u32::from(level - t.metrics_level));
+        }
+        t.metrics_level = level;
     }
 
     /// One brain tick.
     pub fn tick(&mut self, ctx: &mut Ctx<'_>) {
         self.record_vitals(ctx);
+        if ctx.now_ms.saturating_sub(self.track.metrics_log_ms) >= 600_000 {
+            self.track.metrics_log_ms = ctx.now_ms;
+            ctx.log.say(format!(
+                "metrics: {}",
+                self.metrics.report(ctx.now_ms)
+            ));
+        }
         let interval = ctx.cfg.llm.director_interval_secs;
         let goal = self.goal_name();
         self.chat(&mut *ctx.rng, interval).social.tick(ctx, goal);
@@ -784,6 +867,26 @@ impl Brain {
         {
             self.start_goal(ctx, GoalKind::Delivery, None);
         }
+        if ctx.cfg.central.enabled && self.choice == GoalChoice::Auto {
+            // a new zone asks for a fresh plan out of turn
+            let zone = ctx
+                .world
+                .zone_key_at(ctx.state.me.pos[0], ctx.state.me.pos[1]);
+            if zone != self.central_zone {
+                ctx.hub.central.hint(ctx.persona.id);
+                self.central_zone = zone;
+            }
+            // The report keeps the central's rules honest: how far the worn set is behind the
+            // tier, quests ready, labor, danger — on the bot's own clock (cheap: a pass over the
+            // worn slots and the quest log, plus one journal read).
+            if (now as u32).wrapping_sub(self.central_report_ms) >= CENTRAL_REPORT_MS as u32 {
+                self.central_report_ms = now as u32;
+                let report = central_report(ctx, self.track.vitals);
+                ctx.hub.central.observe_report(ctx.persona.id, report);
+            }
+            // a queue head that outranks the running goal interrupts it
+            self.central_preempt(ctx);
+        }
         if self.goal.is_none() && now >= self.next_think_ms {
             self.pick(ctx);
         } else if !pack_busy && self.hurt_and_idle(ctx) {
@@ -842,6 +945,9 @@ impl Brain {
         order: Option<PairOrder>,
         args: Option<Box<GoalArgs>>,
     ) {
+        self.metrics
+            .as_mut()
+            .record_start(ctx.now_ms, self.goal.is_some(), ctx.cfg.central.enabled);
         if args.is_some() && !self.guild_work_allowed(ctx, kind) {
             ctx.log.debug(format!(
                 "guild work: {} unavailable during personal time",
@@ -908,6 +1014,14 @@ impl Brain {
             Some(FailReason::NoTarget | FailReason::NotImplemented) => {}
             Some(_) => self.outcomes.push(kind, false),
         }
+        self.metrics.as_mut().record_end(
+            ctx.now_ms,
+            why.is_none(),
+            kind == GoalKind::Quest,
+        );
+        ctx.hub.journal.update(ctx.persona.id, |j| {
+            j.metrics = self.metrics.as_ref().clone();
+        });
         if let Some(ext) = self.ext.as_mut() {
             ext.guild_service
                 .finish(ctx.now_ms, ctx.cfg.guild.work_percent);
@@ -920,7 +1034,23 @@ impl Brain {
                 }
             }
         }
-        self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, GAP_MS.0, GAP_MS.1);
+        if ctx.cfg.central.enabled {
+            ctx.hub
+                .central
+                .ended(ctx.persona.id, self.central_run.0, why.is_none(), kind);
+            self.central_run = (0, 0);
+            // a gear pass just changed the worn set: the central hears the fresh deficit at once
+            if kind == GoalKind::Gear {
+                ctx.hub
+                    .central
+                    .observe(ctx.persona.id, super::gear::deficit_now(ctx));
+                self.central_report_ms = ctx.now_ms as u32;
+            }
+            // the queue flows: the next intent starts after a short breath, not the scoring's gap
+            self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, 100, 300);
+        } else {
+            self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, GAP_MS.0, GAP_MS.1);
+        }
         let Some(why) = why else { return };
         match why {
             FailReason::NotImplemented => {

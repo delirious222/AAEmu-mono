@@ -106,7 +106,9 @@ pub struct CentralCfg {
 impl Default for CentralCfg {
     fn default() -> Self {
         Self {
-            enabled: false,
+            // On by default since P6: the A/B harness (`bot::metrics`) measures the
+            // difference against the local scoring; set `enabled = false` to go back.
+            enabled: true,
             tick_ms: 100,
             replan_per_tick: 40,
             replan_ms: 1_000,

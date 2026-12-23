@@ -37,6 +37,7 @@ pub mod guild;
 pub mod inventory;
 pub mod manner;
 pub mod market;
+pub mod metrics;
 pub mod motion;
 pub mod mount;
 pub mod nav;
@@ -47,6 +48,7 @@ pub mod rotation;
 pub mod session;
 pub mod state;
 pub mod survival;
+pub mod supplies;
 pub mod travel;
 pub mod vehicle;
 pub mod war;
@@ -100,10 +102,6 @@ const MAX_NAME_RETRIES: u32 = 6;
 const LEAVE_WAIT: Duration = Duration::from_secs(2);
 /// Interval of the temple resurrection request while dead.
 const RESURRECT_RETRY_MS: u64 = 5_000;
-/// A body that stays dead this long past its respawn wait reconnects instead of asking on: the
-/// server never answered the resurrection (a lost packet, a mismatched dead flag) and no number
-/// of retries cures that. The fresh login re-syncs the state and runs the login-dead flow.
-const DEAD_STUCK_MS: u64 = 120_000;
 /// A body that stays dead this long past its respawn wait reconnects instead of asking on: the
 /// server never answered the resurrection (a lost packet, a mismatched dead flag) and no number
 /// of retries cures that. The fresh login re-syncs the state and runs the login-dead flow.
@@ -1254,23 +1252,8 @@ impl Bot {
             BotCmd::TradeWith(other) => self.pair_with(*other, PairKind::Trade),
             BotCmd::ServerLogLine { level, line } => self.on_server_log_line(*level, line),
             BotCmd::Pair(_) | BotCmd::Party(_) | BotCmd::Ride(_) if pack_busy => {
-            BotCmd::Pair(_) | BotCmd::Party(_) | BotCmd::Ride(_) if pack_busy => {
                 self.log
                     .say("handling a pack; skipping the pairing or party");
-            }
-            BotCmd::Ride(order) => {
-                // Another bot's vehicle with a seat free: board it (the ride duty carries the
-                // boarding out, and walking takes over when it gives up).
-                let r = order.as_ref();
-                self.state.ride = Some(travel::ride::Ride::new(
-                    r.vehicle,
-                    r.driver,
-                    r.at,
-                    r.dest,
-                    self.state.now_ms,
-                ));
-                self.log
-                    .say("ride: a lift was offered, walking to the vehicle");
             }
             BotCmd::Ride(order) => {
                 // Another bot's vehicle with a seat free: board it (the ride duty carries the
@@ -1355,12 +1338,6 @@ impl Bot {
         }
         let report = crate::issues::server_log_report(level, line, &self.persona.name);
         self.file_issue(report);
-    }
-
-    /// Whether a body the retries cannot revive has run its course: dead, and the respawn wait
-    /// has been over for [`DEAD_STUCK_MS`] (see `on_tick`).
-    fn dead_stuck(dead: bool, now_ms: u64, respawn_at_ms: u64) -> bool {
-        dead && now_ms >= respawn_at_ms.saturating_add(DEAD_STUCK_MS)
     }
 
     /// Whether a body the retries cannot revive has run its course: dead, and the respawn wait
@@ -2017,19 +1994,6 @@ mod tests {
     }
 
     #[test]
-    fn a_body_the_retries_cannot_revive_reconnects() {
-        // dead with the respawn wait still running: the retries keep going
-        assert!(!Bot::dead_stuck(true, 10_000, 30_000));
-        // the wait just passed: the retries keep going a while longer
-        assert!(!Bot::dead_stuck(true, 30_000 + DEAD_STUCK_MS - 1, 30_000));
-        // long past it: start over
-        assert!(Bot::dead_stuck(true, 30_000 + DEAD_STUCK_MS, 30_000));
-        assert!(Bot::dead_stuck(true, 200_000, 0));
-        // alive is never stuck
-        assert!(!Bot::dead_stuck(false, 200_000, 30_000));
-    }
-
-    #[test]
     fn only_fresh_footprints_count_as_theft_evidence() {
         let evidence = DoodadInfo {
             obj: 3,
@@ -2082,7 +2046,8 @@ mod tests {
         // personality traits of the roster's temperament added 24; the P0 vitals track (a boxed
         // HP/death history in the brain) cost one byte of alignment. The P1 HP-trend samples
         // (first/last hit points in the fight watch, a boxed party drop cache) cost 16 more.
-        assert!(size_of::<Bot>() < 3377, "Bot is {} bytes", size_of::<Bot>());
+        // The P6 metrics counters are boxed in the brain: one pointer, 8 bytes.
+        assert!(size_of::<Bot>() < 3400, "Bot is {} bytes", size_of::<Bot>());
         assert!(size_of::<goals::Goal>() <= 160);
         // the command channel slot: boxed orders keep it at the size it had before the travel
         // commands (a `PartyOrder` unboxed would add 8 bytes)

@@ -76,6 +76,9 @@ pub struct Journal {
     pub gear: GearNotes,
     /// What the bot learned from fighting, zones and grind spawns (long-term learning).
     pub learning: Learning,
+    /// Lifetime performance counters (deaths, quests, goal ends, level-ups) for the A/B
+    /// harness; mirrored from the brain at every goal end.
+    pub metrics: crate::bot::metrics::BotMetrics,
     /// Server-confirmed membership in a thief guild, retained after departure.
     pub thief_history: bool,
     /// Structured memories of characters the bot has played with.

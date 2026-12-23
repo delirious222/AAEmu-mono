@@ -875,6 +875,12 @@ pub fn base_weight(_behavior: &BehaviorCfg, _temper: &Temperament) -> f32 {
     0.0
 }
 
+/// The score for a party-following bot at `hp_pct`: the duty starts the goal anyway, but a
+/// hurt bot scores less so a fresh goal can take the tick instead.
+pub fn score_of(base: f32, hp_pct: u8) -> f32 {
+    base * super::hp_factor(hp_pct, 30)
+}
+
 /// The score of the goal for this tick: high while the bot is in the party of a real player (the
 /// duty starts it anyway; this keeps the choice on it after another goal ended), 0 otherwise.
 pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
@@ -882,7 +888,7 @@ pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
         && comp::in_player_party(ctx)
         && !comp::peek(ctx.state).is_some_and(|m| m.leave)
     {
-        1000.0
+        score_of(1000.0, ctx.state.me.hp_pct())
     } else {
         0.0
     }
@@ -890,6 +896,13 @@ pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn score_of_scales_with_health() {
+        assert_eq!(score_of(1000.0, 100), 1000.0);
+        assert_eq!(score_of(1000.0, 30), 600.0);
+        assert!(score_of(1000.0, 60) > score_of(1000.0, 30));
+    }
+
     use super::*;
 
     #[test]

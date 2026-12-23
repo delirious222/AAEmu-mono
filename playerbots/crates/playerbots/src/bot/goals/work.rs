@@ -274,18 +274,28 @@ fn plan(ctx: &Ctx<'_>, order: Order, training: bool) -> Option<Job> {
     })
 }
 
+/// The score for guild work at `hp_pct`: a hurt bot scores less, so work waits for a
+/// rest instead of starting a fight it would lose.
+pub fn score_of(base: f32, hp_pct: u8) -> f32 {
+    base * super::hp_factor(hp_pct, 30)
+}
+
 pub fn score(ctx: &Ctx<'_>) -> f32 {
     if let Some(commission) = customer::active(ctx).filter(customer::Commission::needs_trade) {
         return if customer::can_trade(ctx, &commission) {
-            1.0
+            score_of(1.0, ctx.state.me.hp_pct())
         } else {
             0.0
         };
     }
     match available_order(ctx) {
-        Some((Order::Hunt { item, count }, _)) if Hunt::start(ctx, item, count).is_some() => 1.0,
-        Some((order, training)) if plan(ctx, order, training).is_some() => 1.0,
-        _ if treasure::find(ctx).is_some() => 1.0,
+        Some((Order::Hunt { item, count }, _)) if Hunt::start(ctx, item, count).is_some() => {
+            score_of(1.0, ctx.state.me.hp_pct())
+        }
+        Some((order, training)) if plan(ctx, order, training).is_some() => {
+            score_of(1.0, ctx.state.me.hp_pct())
+        }
+        _ if treasure::find(ctx).is_some() => score_of(1.0, ctx.state.me.hp_pct()),
         _ => 0.0,
     }
 }
@@ -552,6 +562,14 @@ fn note_receipt(ctx: &Ctx<'_>, item: u32, training: bool) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn score_of_scales_with_health() {
+        assert_eq!(score_of(1.0, 100), 1.0);
+        assert_eq!(score_of(1.0, 30), 0.6);
+        assert!(score_of(1.0, 60) > score_of(1.0, 30));
+    }
+
+    use super::score_of;
     use crate::config::Config;
 
     use super::{GatherBackoff, GatherCast, StateError, GATHER_BACKOFF_MS, INVALID_TARGET};

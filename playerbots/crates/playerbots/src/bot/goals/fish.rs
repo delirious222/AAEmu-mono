@@ -213,6 +213,17 @@ fn bank_near_school(ctx: &Ctx<'_>) -> Option<([f32; 2], [f32; 3])> {
         .map(|(pos, _)| (pos, surface))
 }
 
+/// The score for this temperament at `hp_pct`: cast points score higher than a school bank,
+/// and a hurt bot scores less (it should rest before it fishes).
+pub fn score_of(fisher: f32, hp_pct: u8, at_cast_point: bool) -> f32 {
+    let base = if at_cast_point {
+        0.6 + 0.8 * fisher
+    } else {
+        0.4 * (0.6 + 0.8 * fisher)
+    };
+    base * super::hp_factor(hp_pct, 60)
+}
+
 pub fn score(ctx: &Ctx<'_>) -> f32 {
     if !ctx.cfg.behavior.sport_fishing || ctx.state.place.in_instance() || ctx.state.place.loading()
     {
@@ -225,9 +236,9 @@ pub fn score(ctx: &Ctx<'_>) -> f32 {
         return 0.0;
     }
     if cast_point(ctx).is_some() || chum_target(ctx).is_some() {
-        0.6 + 0.8 * ctx.persona.temper.fisher
+        score_of(ctx.persona.temper.fisher, ctx.state.me.hp_pct(), true)
     } else if bank_near_school(ctx).is_some() {
-        0.4 * (0.6 + 0.8 * ctx.persona.temper.fisher)
+        score_of(ctx.persona.temper.fisher, ctx.state.me.hp_pct(), false)
     } else {
         0.0
     }
@@ -752,6 +763,13 @@ pub(crate) fn nearby_stand(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn score_of_prefers_cast_points_and_full_health() {
+        assert!(score_of(1.0, 100, true) > score_of(1.0, 100, false));
+        assert!(score_of(1.0, 100, true) > score_of(1.0, 60, true));
+        assert!((score_of(1.0, 100, true) - 1.4).abs() < 1e-6);
+    }
+
     use super::*;
     use crate::archetype::Archetypes;
     use crate::bot::combat::Combat;

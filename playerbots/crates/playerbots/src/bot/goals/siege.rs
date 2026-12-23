@@ -34,17 +34,24 @@ pub struct Goal {
     attack_next: u64,
 }
 
+/// The score for a siege at `hp_pct`: a hurt bot scores less, so it does not march
+/// into a battle it would lose.
+pub fn score_of(base: f32, hp_pct: u8) -> f32 {
+    base * super::hp_factor(hp_pct, 60)
+}
+
 pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
     if ctx.state.me.hp_pct() < 60 {
         return 0.0;
     }
-    match siege::available(ctx, None) {
+    let base = match siege::available(ctx, None) {
         Some(order) if order.period == sc_siege::BATTLE => 4.0,
         Some(order) if order.period == sc_siege::WARMUP => 2.0,
         _ if siege::declaration(ctx).is_some() => 2.0,
         _ if camp_auction::Auction::new(ctx).is_some() => 1.5,
         _ => 0.0,
-    }
+    };
+    score_of(base, ctx.state.me.hp_pct())
 }
 
 impl Goal {
@@ -277,6 +284,7 @@ fn target(ctx: &Ctx<'_>, order: Order) -> Option<u32> {
                                 .iter()
                                 .any(|candidate| candidate.eq_ignore_ascii_case(name))
                     })
+
             };
             allowed
                 && unit.name.as_deref().is_some_and(|name| {
@@ -291,4 +299,16 @@ fn target(ctx: &Ctx<'_>, order: Order) -> Option<u32> {
         })
         .min_by(|(_, a), (_, b)| a.dist2d(ctx.pos()).total_cmp(&b.dist2d(ctx.pos())))
         .map(|(&object, _)| object)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn score_of_scales_with_health() {
+        assert_eq!(score_of(4.0, 100), 4.0);
+        assert_eq!(score_of(4.0, 60), 2.4);
+        assert!(score_of(4.0, 80) > score_of(4.0, 60));
+    }
 }

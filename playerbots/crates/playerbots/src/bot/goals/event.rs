@@ -622,9 +622,15 @@ pub fn base_weight(_behavior: &BehaviorCfg, _temper: &Temperament) -> f32 {
 }
 
 /// The score of the goal for this tick: [`SCORE`] for a bot that may join a running event, else 0.
+/// The score for a running event at `hp_pct`: a hurt bot scores less, so the event does
+/// not pull it out of a fight it would lose.
+pub fn score_of(base: f32, hp_pct: u8) -> f32 {
+    base * super::hp_factor(hp_pct, 40)
+}
+
 pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
     if offer(ctx, true).is_some() {
-        SCORE
+        score_of(SCORE, ctx.state.me.hp_pct())
     } else {
         0.0
     }

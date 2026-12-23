@@ -5,6 +5,13 @@
 use aa_world::event::{Controller, EventDef};
 
 use super::*;
+#[test]
+fn score_of_scales_with_health() {
+    assert_eq!(score_of(SCORE, 100), SCORE);
+    assert_eq!(score_of(SCORE, 40), SCORE * 0.6);
+    assert!(score_of(SCORE, 70) > score_of(SCORE, 40));
+}
+
 
 fn id() -> EventId {
     EventId {

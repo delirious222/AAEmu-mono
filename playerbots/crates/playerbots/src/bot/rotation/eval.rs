@@ -983,6 +983,35 @@ fn try_defensive(
     false
 }
 
+/// The interrupt pre-pass: when the target is casting, an instant skill from the rotation
+/// gets the tick first, so the cast is cut before it lands. Only instant casts qualify (a
+/// channeled reply would finish after the target's cast anyway); the row's own condition
+/// must hold, so a rotation written for a casting target keeps working as before.
+fn try_interrupt(
+    rot: &Rotation,
+    inp: &Inputs<'_>,
+    st: &mut RotState,
+    d: &mut Decision,
+    rng: &mut fastrand::Rng,
+) -> bool {
+    if !inp.target.is_some_and(|t| t.casting) {
+        return false;
+    }
+    for e in rot.rules.iter().chain(rot.filler.iter()) {
+        if !e.action.casts() || e.skill == 0 {
+            continue;
+        }
+        let instant = inp
+            .book
+            .facts(e.skill)
+            .is_some_and(|f| f.cast_ms == 0);
+        if instant && cond(&e.cond, inp, st, rng) && run_row(e, inp, st, rot, d) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Decides what the bot does this tick. See the module docs.
 pub fn decide(
     rot: &Rotation,
@@ -992,6 +1021,9 @@ pub fn decide(
 ) -> Decision {
     let mut d = Decision::default();
     if inp.now_ms < inp.casting_until_ms {
+        return d;
+    }
+    if try_interrupt(rot, inp, st, &mut d, rng) {
         return d;
     }
     // Rules at or above the filler's relevance, the filler, then the rest.
@@ -1265,6 +1297,40 @@ mod tests {
             Decision::default()
         );
     }
+    #[test]
+    fn a_casting_target_is_interrupted_by_an_instant_skill_first() {
+        let r = rot(r#"{"id": "t", "skills": {"slow": 1, "zap": 2},
+              "rules": [
+                {"when": {"kind": "hasTarget"}, "then": [{"action": "cast", "skill": "slow", "rel": 20}]},
+                {"when": {"kind": "hasTarget"}, "then": [{"action": "cast", "skill": "zap", "rel": 5}]}
+              ]}"#);
+        let mut f = Fixture::new(&[
+            (
+                1,
+                SkillFacts {
+                    cast_ms: 1_000,
+                    ..hostile(20)
+                },
+            ),
+            (
+                2,
+                SkillFacts {
+                    cast_ms: 0,
+                    ..hostile(20)
+                },
+            ),
+        ]);
+        let mut st = RotState::default();
+        // not casting: the higher-relevance slow cast goes first
+        assert_eq!(decide_once(&r, &mut st, &f).cast.unwrap().skill, 1);
+        // casting: the instant zap interrupts ahead of the slow cast
+        f.target = Some(TargetView {
+            casting: true,
+            ..target(3.0).unwrap()
+        });
+        assert_eq!(decide_once(&r, &mut st, &f).cast.unwrap().skill, 2);
+    }
+
 
     #[test]
     fn buffs_are_judged_by_events_once_observed_and_by_a_timer_before() {

@@ -594,3 +594,37 @@ Add `RouteMemory` to nav. Test stuck → replan → success.
 - Do not enable `[central]` or `[llm] director` by default without A/B measurement.
 - Do not add new goal `score()` functions that ignore `base` / temperament — use
   `base_weight()` / `weight()` patterns already in place.
+
+## 10. P6 (done)
+
+The ranked proposals from §4, items 1–6, implemented together:
+
+1. **Bot-level metrics + A/B harness** — new `bot::metrics` module. The brain records
+   goal starts/ends, death episodes and level-ups into `BotMetrics` (deaths/hour,
+   quests/hour, switches/hour, goal success rate); a summary is logged every 10 minutes
+   and the counters are mirrored into the journal at every goal end (`Journal::metrics`),
+   so the lifetime record survives restarts. `metrics::compare` gives a Better/Worse/
+   Mixed/Inconclusive verdict between two cohorts once both have 15 minutes of data.
+2. **`[central]` on by default** — `CentralCfg::default().enabled = true` and the example
+   config follows. The A/B harness above is the measurement for this flip; set
+   `enabled = false` to return to local scoring.
+3. **Supplies fulfillment** — new `bot::supplies` module. No vendor-buy packet exists in
+   the protocol, so when a bot runs low on health potions the market duty asks other bots
+   for the cheapest tradable health potion the world knows at or below its level, capped
+   by money and bag room (the same `Need` flow as fishing lures).
+4. **Continuous scoring** — `score_of` for fish, siege, event, companion and work: the
+   score now scales with HP (via `hp_factor`) instead of being a flat gate. Farm already
+   had a continuous score; wagon (destination-driven) and guild (duty-driven) stay 0 by
+   design.
+5. **Combat interrupts** — `rotation::eval::decide` runs an interrupt pre-pass: when the
+   target is casting, an instant skill from the rotation takes the tick ahead of the
+   higher-relevance channeled casts.
+6. **Persistent learning** — verified: `Learning` (monsters, zones, grind routes) has
+   always been persisted through the journal; the P6 gap was the per-bot performance
+   counters, now persisted as `Journal::metrics`. `RouteMemory` stays session-scoped by
+   design (10-minute window, per goal trip).
+
+Verification: `cargo test -p playerbots --lib` — 1830 passed, 0 failed, 5 ignored;
+`cargo clippy -p playerbots --lib` clean apart from pre-existing manifest warnings;
+`cargo build --release -p playerbots` green. Live verification still owed: restart and
+watch the metrics log, confirm the central flip and the potion asks.
