@@ -207,20 +207,7 @@ pub fn base_weight(_behavior: &BehaviorCfg, _temper: &Temperament) -> f32 {
 /// The weight of a sailing trip for a bot with this temperament: sailors and merchant types like
 /// the sea, homebodies do not. About a fifth of the quest weight for a neutral bot.
 pub fn weight(temper: &Temperament) -> f32 {
-    0.2 * (0.3 + 0.7 * temper.sailor + 0.5 * temper.merchant)
-}
-
-/// The score of a sailing trip for a bot that passed the gates: the temperament's weight
-/// scaled by health, how long since the last trip, and how close the coast is (a beach
-/// 100 m away is worth more than one 450 m away). Pure, for the tests.
-pub fn score_of(weight: f32, hp_pct: u8, elapsed_ms: u64, coast_m: f32) -> f32 {
-    if weight <= 0.0 {
-        return 0.0;
-    }
-    weight
-        * super::hp_factor(hp_pct, MIN_HP_PCT)
-        * super::since_factor(elapsed_ms, COOLDOWN_MS)
-        * super::distance_factor(coast_m, 250.0)
+    0.2 * (0.3 + 0.7 * (1.0 - temper.homebody) + 0.7 * temper.merchant)
 }
 
 /// The score of the goal for this tick: 0 unless sailing is on, the bot is settled, healthy, in the

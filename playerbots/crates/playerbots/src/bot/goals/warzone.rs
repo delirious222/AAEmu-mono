@@ -1327,7 +1327,9 @@ mod tests {
     fn the_weight_follows_the_fighting_temper() {
         let mut fighter = Temperament::NEUTRAL;
         fighter.pvp = 1.0;
+        fighter.pvp = 1.0;
         let mut pacifist = Temperament::NEUTRAL;
+        pacifist.pvp = 0.0;
         pacifist.pvp = 0.0;
         assert!(weight(&fighter) > weight(&Temperament::NEUTRAL));
         assert!(weight(&Temperament::NEUTRAL) > weight(&pacifist));

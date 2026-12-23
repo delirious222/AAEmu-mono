@@ -563,6 +563,9 @@ fn with_eligibility<R>(
 /// monsters of the bot's level. See [`progress`]. The wander goal drifts to the same place when a
 /// strolling bot has nothing of its level around (see `wander::drift`).
 pub(crate) fn plan_target(ctx: &Ctx<'_>) -> Option<Dest> {
+/// monsters of the bot's level. See [`progress`]. The wander goal drifts to the same place when a
+/// strolling bot has nothing of its level around (see `wander::drift`).
+pub(crate) fn plan_target(ctx: &Ctx<'_>) -> Option<Dest> {
     let world = ctx.world;
     let state = &*ctx.state;
     let now = ctx.now_ms;
@@ -1058,6 +1061,7 @@ impl Inner {
         let me = state.me.pos;
         let center = Vec3::new(me[0], me[1], me[2]);
         let avoid_zone = state.quest_mem.as_ref().and_then(|m| m.last_zone);
+        let avoid_zone = state.quest_mem.as_ref().and_then(|m| m.last_zone);
         with_eligibility(
             world,
             state,
@@ -1081,6 +1085,10 @@ impl Inner {
                     // (see `Candidate::avoid`): quests chain there otherwise, and the bots that
                     // work the same hub cluster on the same spots.
                     let avoid = avoid_zone.is_some_and(|z| world.zone_key_at(p.x, p.y) == Some(z));
+                    // The hub the last turn-in happened in is passed over while another offers
+                    // (see `Candidate::avoid`): quests chain there otherwise, and the bots that
+                    // work the same hub cluster on the same spots.
+                    let avoid = avoid_zone.is_some_and(|z| world.zone_key_at(p.x, p.y) == Some(z));
                     // Cheap checks first; the data checks run only for a quest that would win.
                     let cand = Candidate {
                         quest: quest_id,
@@ -1090,6 +1098,7 @@ impl Inner {
                         event: quest.category == select::EVENT_CATEGORY,
                         story: quest.story,
                         trivial: progress::trivial(level, quest.level, quest.story),
+                        avoid,
                         avoid,
                         chapter: quest.chapter_idx,
                         idx: quest.quest_idx,
@@ -1501,6 +1510,9 @@ impl Inner {
                 })
                 .count();
         if others > 0 && slot.idx < objective::MAX_SLOTS {
+            // The strike counts for this objective too (see [`OBJECTIVE_FAILS_TO_QUARANTINE`]):
+            // an objective that keeps stalling is given up on for good, even when others carry on.
+            self.record_failure(ctx, Failure::NoProgress);
             // The strike counts for this objective too (see [`OBJECTIVE_FAILS_TO_QUARANTINE`]):
             // an objective that keeps stalling is given up on for good, even when others carry on.
             self.record_failure(ctx, Failure::NoProgress);
@@ -2020,6 +2032,18 @@ impl Inner {
             .world
             .quest(q)
             .map_or((false, ""), |x| (x.story, &*x.name));
+        // While the goal works a concrete objective, its failures count for that objective:
+        // the same one failing again and again (a cast the server refuses, a drop that never
+        // comes) is the quest being beyond this bot, see [`OBJECTIVE_FAILS_TO_QUARANTINE`].
+        // A crowd is nobody's fault and does not strike the objective.
+        let verdict = if self.mode == Mode::Work
+            && usize::from(self.obj) < objective::MAX_SLOTS
+            && why != Failure::Crowded
+        {
+            mem(ctx.state).fail_objective(q, self.obj, why, story, now)
+        } else {
+            mem(ctx.state).fail(q, why, story, now)
+        };
         // While the goal works a concrete objective, its failures count for that objective:
         // the same one failing again and again (a cast the server refuses, a drop that never
         // comes) is the quest being beyond this bot, see [`OBJECTIVE_FAILS_TO_QUARANTINE`].
