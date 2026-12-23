@@ -194,6 +194,9 @@ pub struct Gate {
     pub in_team: bool,
     /// Some dungeon fits the bot's level (or can be raised to) and is not blocked.
     pub fits: bool,
+    /// How well the best fitting dungeon fits: 1.0 inside its level range, 0.85 when the
+    /// bot is below it and a GM raise would be needed, 0.0 when nothing fits.
+    pub fit: f32,
 }
 
 /// Why a bot does not pick the goal now (`None`: it may).
@@ -232,14 +235,24 @@ fn gate(ctx: &Ctx<'_>) -> Gate {
     let enabled = ctx.cfg.behavior.dungeons;
     let entry_limit = ctx.cfg.dungeons.entry_limit;
     // (the search is the expensive part: only when everything else allows the goal)
-    let fits = enabled
-        && ctx.world.dungeons().iter().any(|d| {
-            level_fits(level, d.level_min, d.level_max, raise)
-                && party::usable(ctx.world, d)
-                && !mem.is_some_and(|m| {
-                    m.blocked(d.zone_group, entry_limit.then_some(d.enter_count), now)
-                })
-        });
+    let mut fit = 0.0f32;
+    let mut fits = false;
+    if enabled {
+        for d in ctx.world.dungeons() {
+            let blocked = mem.is_some_and(|m| {
+                m.blocked(d.zone_group, entry_limit.then_some(d.enter_count), now)
+            });
+            if blocked
+                || !level_fits(level, d.level_min, d.level_max, raise)
+                || !party::usable(ctx.world, d)
+            {
+                continue;
+            }
+            fits = true;
+            // the best fit wins: inside the range beats a GM raise
+            fit = fit.max(if level >= d.level_min { 1.0 } else { 0.85 });
+        }
+    }
     Gate {
         enabled,
         away: st.place.in_instance() || st.place.loading(),
@@ -249,7 +262,22 @@ fn gate(ctx: &Ctx<'_>) -> Gate {
         last_run_ms: mem.map_or(0, |m| m.last_run_ms),
         in_team: mem.is_some_and(|m| m.team.in_team()),
         fits,
+        fit,
     }
+}
+
+/// The score of a dungeon run for a bot that passed the gate: the base weight scaled by
+/// how long since the last run, how healthy the bot is, and how well the best dungeon
+/// fits its level (a GM raise is worth less than a dungeon in range). Continuous, so a
+/// fresh, hurt bot with a raise-only dungeon scores less than a rested, healthy one in
+/// range. Pure, for the tests.
+pub fn score_of(base: f32, hp_pct: u8, elapsed_ms: u64, fit: f32) -> f32 {
+    if base <= 0.0 || fit <= 0.0 {
+        return 0.0;
+    }
+    base * super::since_factor(elapsed_ms, MIN_GAP_MS)
+        * super::hp_factor(hp_pct, MIN_HP_PCT)
+        * fit.clamp(0.0, 1.0)
 }
 
 /// The score of the goal for this tick, given its `base` weight. 0 keeps the bot from picking it.
@@ -258,10 +286,16 @@ pub fn score(ctx: &Ctx<'_>, base: f32) -> f32 {
     if base <= 0.0 || !ctx.cfg.behavior.dungeons {
         return 0.0;
     }
-    match unavailable(&gate(ctx)) {
-        None => base,
-        Some(_) => 0.0,
+    let g = gate(ctx);
+    if unavailable(&g).is_some() {
+        return 0.0;
     }
+    let elapsed = if g.last_run_ms == 0 {
+        2 * MIN_GAP_MS
+    } else {
+        g.now_ms.saturating_sub(g.last_run_ms)
+    };
+    score_of(base, g.hp_pct, elapsed, g.fit)
 }
 
 /// Team invitations no dungeon run asked for are turned down: a player's, or a leader's that
@@ -405,6 +439,20 @@ mod tests {
             !level_fits(56, 18, 55, true),
             "a raise cannot lower a level"
         );
+    }
+
+    #[test]
+    fn the_score_grows_with_rest_health_and_fit() {
+        // never run, healthy, in range: the full base
+        assert!((score_of(1.0, 100, 2 * MIN_GAP_MS, 1.0) - 1.0).abs() < 1e-6);
+        // just past the gap, at the health gate: less
+        assert!(score_of(1.0, MIN_HP_PCT, MIN_GAP_MS, 1.0) < 0.8);
+        // a GM raise only is worth less than a dungeon in range
+        assert!(score_of(1.0, 100, 2 * MIN_GAP_MS, 0.85) < score_of(1.0, 100, 2 * MIN_GAP_MS, 1.0));
+        // longer since the last run is worth more
+        assert!(score_of(1.0, 100, 2 * MIN_GAP_MS, 1.0) > score_of(1.0, 100, MIN_GAP_MS, 1.0));
+        assert_eq!(score_of(0.0, 100, 2 * MIN_GAP_MS, 1.0), 0.0);
+        assert_eq!(score_of(1.0, 100, 2 * MIN_GAP_MS, 0.0), 0.0);
     }
 
     #[test]

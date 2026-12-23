@@ -14,7 +14,8 @@ use smallvec::SmallVec;
 
 use crate::bot::avoid::UNREACHABLE_MS;
 use crate::bot::combat::{
-    attackable, pull_blocked, CombatStatus, Loss, FIGHT_TIMEOUT_MS, PULL_RETRY_MS,
+    attackable, pull_blocked, target_score, CombatStatus, Loss, TargetCandidate, FIGHT_TIMEOUT_MS,
+    PULL_RETRY_MS,
 };
 use crate::bot::ctx::Ctx;
 use crate::bot::motion::{MotionStatus, Pace};
@@ -97,10 +98,17 @@ impl Grind {
     pub fn tick(&mut self, ctx: &mut Ctx<'_>, combat: CombatStatus) -> GoalStatus {
         let now = ctx.now_ms;
         match combat {
-            CombatStatus::TargetDead { .. } => {
+            CombatStatus::TargetDead { obj } => {
                 self.kills += 1;
                 self.searches = 0;
                 self.fighting = None;
+                super::learn_kill(ctx, obj);
+                if let Some(u) = ctx.state.units.get(&obj) {
+                    let c = cell(u.pos[0], u.pos[1]);
+                    ctx.hub.journal.update(ctx.persona.id, |j| {
+                        j.learning.record_route_kill([c.0, c.1]);
+                    });
+                }
             }
             CombatStatus::Lost => {
                 if let Some(obj) = self.fighting.take() {
@@ -148,6 +156,11 @@ impl Grind {
                 _ => {
                     // Arrived (or blocked) and nothing to fight: the spot is empty.
                     if let Some((x, y)) = self.spot.take() {
+                        let c = cell(x, y);
+                        ctx.hub.journal.update(ctx.persona.id, |j| {
+                            j.learning.record_route_visit([c.0, c.1]);
+                            j.learning.record_route_empty([c.0, c.1]);
+                        });
                         self.mark_visited(x, y);
                     }
                     self.phase = Phase::Scan;
@@ -201,6 +214,7 @@ impl Grind {
     /// bot could not hurt it (and its whole kind after the second time).
     fn give_up(&mut self, ctx: &mut Ctx<'_>, obj: u32) {
         let now = ctx.now_ms;
+        super::learn_failure(ctx, obj);
         if !ctx.combat.last_loss().is_some_and(Loss::unreachable) {
             self.ignore_for(obj, now + IGNORE_MS);
             return;
@@ -246,11 +260,12 @@ impl Grind {
         self.ignore.iter().any(|i| i.0 == obj && now_ms < i.1)
     }
 
-    /// The nearest fair monster in view.
+    /// The best fair monster in view by [`target_score`]: free ones beat ones another
+    /// character tagged, then fairness and loneliness, then distance.
     fn pick_target(&self, ctx: &Ctx<'_>) -> Option<u32> {
         let me = ctx.state.me.pos;
         let (own_faction, own_level) = (ctx.state.me.faction, ctx.state.me.level);
-        let mut best: Option<(u32, bool, f32)> = None;
+        let mut best: Option<(u32, f32, f32)> = None;
         for (&obj, u) in &ctx.state.units {
             if self.ignored(obj, ctx.now_ms) || ctx.state.avoids(obj, u.id, ctx.now_ms) {
                 continue;
@@ -275,8 +290,35 @@ impl Grind {
             if self.material != 0 && taken {
                 continue;
             }
-            if best.is_none_or(|b| better_target(taken, d, b.1, b.2)) {
-                best = Some((obj, taken, d));
+            let mut score = target_score(&TargetCandidate::from_level_grade(
+                obj,
+                d,
+                level as i16 - own_level as i16,
+                t.grade,
+                ctx.state
+                    .units
+                    .values()
+                    .filter(|v| {
+                        v.kind == crate::bot::state::UnitKind::Npc
+                            && !v.dead()
+                            && v.dist2d(u.pos) <= 10.0
+                    })
+                    .count()
+                    .min(u8::MAX as usize) as u8,
+            ));
+            if taken {
+                score -= 3.0;
+            }
+            // Long-term learning nudges the pick without overriding taken/free and
+            // distance: proven kinds score up, proven bad kinds down.
+            let preference = ctx
+                .hub
+                .journal
+                .read(ctx.persona.id, |j| j.learning.monster_preference(u.id));
+            score += preference;
+            score -= (1.0 - ctx.state.avoid_penalty(u.id, ctx.now_ms)) * 2.0;
+            if best.is_none_or(|b| score > b.1 || (score == b.1 && d < b.2)) {
+                best = Some((obj, score, d));
             }
         }
         best.map(|b| b.0)
@@ -302,6 +344,19 @@ impl Grind {
                 {
                     return;
                 }
+                // A spawn cell learned to be dead (empty too often, never a kill) is not
+                // walked to again.
+                let dead = ctx.hub.journal.read(ctx.persona.id, |j| {
+                    let c = cell(p.x, p.y);
+                    j.learning
+                        .routes
+                        .iter()
+                        .find(|r| r.cell == [c.0, c.1])
+                        .is_some_and(|r| r.dead_spawn())
+                });
+                if dead {
+                    return;
+                }
                 let Some(t) = ctx.world.npc(template) else {
                     return;
                 };
@@ -316,16 +371,6 @@ impl Grind {
             },
         );
         best.map(|b| (b.0, b.1))
-    }
-}
-
-/// Whether target A (`taken` by another character, `d` metres away) is a better pick than the
-/// best so far (`best_taken`, `best_d`): free beats taken, then the nearer wins.
-fn better_target(taken: bool, d: f32, best_taken: bool, best_d: f32) -> bool {
-    match (taken, best_taken) {
-        (false, true) => true,
-        (true, false) => false,
-        _ => d < best_d,
     }
 }
 

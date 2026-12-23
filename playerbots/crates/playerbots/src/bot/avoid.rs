@@ -5,13 +5,19 @@
 //! it is refused for a missing line of sight) must not be picked again the moment a short ignore
 //! timer runs out: the bot would stand next to it, fighting nothing, for minutes. [`Avoid`] keeps
 //! two bounded lists in [`BotState`](super::state::BotState): single units (by object id) and
-//! whole kinds (by NPC template, after repeated failures against that kind). The grind goal and
-//! the quest goal both read it when they choose a monster.
+//! whole kinds (by NPC template, after repeated failures against that kind). The kind rule is
+//! graded ([`Avoid::penalty`]): one strike deprioritizes the kind, [`KIND_STRIKES`] strikes
+//! avoid it for [`KIND_AVOID_MS`], and then a decay tail of [`KIND_DECAY_MS`] at reduced
+//! weight lets the bot try it again instead of forgetting it or ignoring it forever. The grind
+//! goal and the quest goal both read it when they choose a monster.
 //!
-//! [`Avoid::route_detour`] is the travel rule: a bot on its way somewhere takes one waypoint to
-//! the side of a monster far above its level whose aggro radius the straight line crosses, instead
-//! of walking through its pack. The waypoint is kept for one trip ([`DETOUR_LIFE_MS`]), so the
-//! detour cannot become a loop.
+//! [`Avoid::route_detour`] is the travel rule: a bot on its way somewhere takes a waypoint
+//! beside a monster far above its level whose aggro radius the straight line crosses, instead
+//! of walking through its pack. Every danger in lookahead is considered (a waypoint that
+//! clears one monster but walks into another is not taken), a waypoint that worked before
+//! for the same destination is remembered, and a danger up to [`DETOUR_EXTRA_M`] past the
+//! lookahead still counts, so a monster just past the edge is not walked into. The waypoint
+//! is kept for one trip ([`DETOUR_LIFE_MS`]), so the detour cannot become a loop.
 
 use smallvec::SmallVec;
 
@@ -23,6 +29,9 @@ pub const KIND_STRIKES: u8 = 2;
 pub const KIND_WINDOW_MS: u64 = 600_000;
 /// A kind that earned its strikes is avoided this long.
 pub const KIND_AVOID_MS: u64 = 600_000;
+/// After the avoidance, a kind is tried again at reduced weight ([`Avoid::penalty`]) this long,
+/// then fully forgotten: the decay, so an old pattern does not linger forever.
+pub const KIND_DECAY_MS: u64 = 600_000;
 /// Most units remembered.
 const MAX_OBJS: usize = 8;
 /// Most kinds remembered.
@@ -33,6 +42,11 @@ pub const DETOUR_LIFE_MS: u64 = 30_000;
 pub const DETOUR_ARRIVE_M: f32 = 8.0;
 /// The detour keeps this much more than the aggro radius free (metres).
 const DETOUR_MARGIN_M: f32 = 8.0;
+/// A danger this far (metres) past the lookahead still counts: a monster just past the
+/// edge of the lookahead is not walked into.
+pub const DETOUR_EXTRA_M: f32 = 50.0;
+/// Most destinations with a remembered working detour.
+const MAX_GOOD_DETOURS: usize = 4;
 
 /// A spawn a travelling bot should keep out of: where it stands and how strong it is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,12 +78,22 @@ struct Detour {
     until_ms: u64,
 }
 
+/// A waypoint that was reached on a trip to `dest`: the side that worked, remembered so
+/// the next trip to the same destination prefers it over a fresh guess.
+#[derive(Debug, Clone, Copy)]
+struct GoodDetour {
+    dest: (f32, f32),
+    via: (f32, f32),
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Kind {
     template: u32,
     strikes: u8,
     /// End of the strike window, or of the avoidance once the strikes are in.
     until_ms: u64,
+    /// End of the reduced-weight decay tail after an avoidance (0 when never avoided).
+    decay_until_ms: u64,
 }
 
 /// What a bot avoids. See the module docs.
@@ -78,6 +102,8 @@ pub struct Avoid {
     objs: SmallVec<[(u32, u64); MAX_OBJS]>,
     kinds: SmallVec<[Kind; MAX_KINDS]>,
     detour: Option<Detour>,
+    /// Detours that were reached, per destination (the side that worked).
+    good: SmallVec<[GoodDetour; MAX_GOOD_DETOURS]>,
 }
 
 impl Avoid {
@@ -108,9 +134,11 @@ impl Avoid {
     }
 
     /// The bot could not reach a monster of `template`: the second strike inside the window makes
-    /// the bot avoid the whole kind. Returns whether the kind is avoided now.
+    /// the bot avoid the whole kind. Returns whether the kind is avoided now. A strike after the
+    /// window or the avoidance ran out starts fresh: the decay tail does not count towards it.
     pub fn strike(&mut self, template: u32, now_ms: u64) -> bool {
-        self.kinds.retain(|k| now_ms < k.until_ms);
+        self.kinds
+            .retain(|k| now_ms < k.until_ms.max(k.decay_until_ms));
         let i = match self.kinds.iter().position(|k| k.template == template) {
             Some(i) => i,
             None => {
@@ -121,14 +149,22 @@ impl Avoid {
                     template,
                     strikes: 0,
                     until_ms: now_ms + KIND_WINDOW_MS,
+                    decay_until_ms: 0,
                 });
                 self.kinds.len() - 1
             }
         };
         let k = &mut self.kinds[i];
+        if now_ms >= k.until_ms {
+            // window or avoidance expired: this strike is a new first one
+            k.strikes = 0;
+            k.until_ms = now_ms + KIND_WINDOW_MS;
+            k.decay_until_ms = 0;
+        }
         k.strikes = k.strikes.saturating_add(1);
         if k.strikes >= KIND_STRIKES {
             k.until_ms = now_ms + KIND_AVOID_MS;
+            k.decay_until_ms = k.until_ms + KIND_DECAY_MS;
         }
         k.strikes >= KIND_STRIKES
     }
@@ -140,15 +176,37 @@ impl Avoid {
             .any(|k| k.template == template && k.strikes >= KIND_STRIKES && now_ms < k.until_ms)
     }
 
+    /// How much a monster of `template` counts at `now_ms`, graded: `0.0` while hard-avoided,
+    /// `0.5` on a single strike inside the window, `0.75` in the decay tail after an avoidance,
+    /// `1.0` otherwise (no record, or fully decayed). Pickers multiply or deprioritize by
+    /// this instead of skipping on the first failure.
+    pub fn penalty(&self, template: u32, now_ms: u64) -> f32 {
+        let Some(k) = self.kinds.iter().find(|k| k.template == template) else {
+            return 1.0;
+        };
+        if k.strikes >= KIND_STRIKES && now_ms < k.until_ms {
+            0.0
+        } else if k.strikes >= KIND_STRIKES && now_ms < k.decay_until_ms {
+            0.75
+        } else if k.strikes >= 1 && now_ms < k.until_ms {
+            0.5
+        } else {
+            1.0
+        }
+    }
+
     /// Whether a monster `obj` of `template` should not be picked at `now_ms`.
     pub fn skips(&self, obj: u32, template: u32, now_ms: u64) -> bool {
         self.ignores(obj, now_ms) || self.avoids_kind(template, now_ms)
     }
 
     /// The waypoint of the trip to `dest` when a monster more than `gap` levels above
-    /// `own_level` stands within `aggro_m` of the straight line and less than `lookahead_m`
-    /// ahead: a point beside the monster, beyond its aggro radius. The waypoint of the trip in
-    /// progress wins until it is reached or [`DETOUR_LIFE_MS`] runs out; a new trip drops it.
+    /// `own_level` stands within `aggro_m` of the straight line and less than
+    /// `lookahead_m` + [`DETOUR_EXTRA_M`] ahead: a point beside the monster, beyond
+    /// its aggro radius, that also clears every other danger in lookahead. A waypoint
+    /// reached before for the same destination is preferred while it still clears
+    /// them. The waypoint of the trip in progress wins until it is reached or
+    /// [`DETOUR_LIFE_MS`] runs out; a new trip drops it.
     pub fn route_detour(
         &mut self,
         now_ms: u64,
@@ -162,10 +220,15 @@ impl Avoid {
             let same_trip = (d.dest.0 - dest.0).abs() <= 2.0 && (d.dest.1 - dest.1).abs() <= 2.0;
             if now_ms >= d.until_ms || !same_trip {
                 self.detour = None;
+                if now_ms >= d.until_ms {
+                    // ran out unused: the side did not work, do not remember it
+                    self.forget_good(d.dest);
+                }
             } else if dist(from, d.via) > DETOUR_ARRIVE_M {
                 return Some(d.via);
             } else {
                 self.detour = None;
+                self.remember_good(d.dest, d.via);
             }
         }
         if limits.aggro_m <= 0.0 {
@@ -177,43 +240,117 @@ impl Avoid {
             return None;
         }
         let (ux, uy) = (dx / len, dy / len);
-        let reach = limits.lookahead_m.min(len);
-        let mut best: Option<(f32, Detour)> = None;
-        for danger in dangers {
-            if danger.level <= own_level.saturating_add(limits.gap) {
-                continue;
-            }
-            let rx = danger.x - from.0;
-            let ry = danger.y - from.1;
-            let along = rx * ux + ry * uy;
-            if along <= 0.0 || along > reach {
-                continue;
-            }
-            let off = (rx * -uy + ry * ux).abs();
-            if off > limits.aggro_m {
-                continue;
-            }
-            // the side the monster is on: step to the other one
-            let side = if rx * -uy + ry * ux >= 0.0 { -1.0 } else { 1.0 };
-            let clear = limits.aggro_m + DETOUR_MARGIN_M;
-            let via = (
-                from.0 + ux * along + -uy * side * clear,
-                from.1 + uy * along + ux * side * clear,
-            );
-            if best.is_none_or(|b| along < b.0) {
-                best = Some((
-                    along,
-                    Detour {
-                        dest,
-                        via,
-                        until_ms: now_ms + DETOUR_LIFE_MS,
-                    },
-                ));
+        let reach = (limits.lookahead_m + DETOUR_EXTRA_M).min(len);
+        // dangers ahead of the line, nearest first: these are all checked against a
+        // waypoint, even ones the straight line itself does not cross
+        let mut ahead: Vec<(f32, Danger)> = dangers
+            .iter()
+            .filter(|d| d.level > own_level.saturating_add(limits.gap))
+            .filter_map(|d| {
+                let along = (d.x - from.0) * ux + (d.y - from.1) * uy;
+                (along > 0.0 && along <= reach).then_some((along, *d))
+            })
+            .collect();
+        ahead.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        // only a danger the straight line crosses (within the aggro radius) asks for
+        // a detour at all
+        let threat: Vec<(f32, Danger)> = ahead
+            .iter()
+            .filter(|(along, d)| {
+                let off = (d.x - from.0) * -uy + (d.y - from.1) * ux;
+                *along > 0.0 && off.abs() <= limits.aggro_m
+            })
+            .copied()
+            .collect();
+        if threat.is_empty() {
+            return None;
+        }
+        let clears_all = |via: (f32, f32)| {
+            ahead
+                .iter()
+                .all(|(_, d)| dist(via, (d.x, d.y)) > limits.aggro_m)
+        };
+        // the side that worked for this destination before, while it still clears them
+        if let Some(via) = self.good_for(dest) {
+            if clears_all(via) {
+                self.detour = Some(Detour {
+                    dest,
+                    via,
+                    until_ms: now_ms + DETOUR_LIFE_MS,
+                });
+                return Some(via);
             }
         }
-        let (_, detour) = best?;
-        self.detour = Some(detour);
-        Some(detour.via)
+        let clear = limits.aggro_m + DETOUR_MARGIN_M;
+        let mut best: Option<(f32, (f32, f32))> = None;
+        for (along, _) in &threat {
+            for side in [-1.0f32, 1.0] {
+                let via = (
+                    from.0 + ux * along + -uy * side * clear,
+                    from.1 + uy * along + ux * side * clear,
+                );
+                if !clears_all(via) {
+                    continue;
+                }
+                let extra = dist(from, via) + dist(via, dest);
+                if best.is_none_or(|b| extra < b.0) {
+                    best = Some((extra, via));
+                }
+            }
+        }
+        let via = match best {
+            Some((_, via)) => via,
+            None => {
+                // no side clears every danger: the nearest one, on the far side of it
+                let (along, d) = threat[0];
+                let side = if (d.x - from.0) * -uy + (d.y - from.1) * ux >= 0.0 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                (
+                    from.0 + ux * along + -uy * side * clear,
+                    from.1 + uy * along + ux * side * clear,
+                )
+            }
+        };
+        self.detour = Some(Detour {
+            dest,
+            via,
+            until_ms: now_ms + DETOUR_LIFE_MS,
+        });
+        Some(via)
+    }
+
+    /// The remembered working waypoint for `dest`, if any.
+    fn good_for(&self, dest: (f32, f32)) -> Option<(f32, f32)> {
+        self.good
+            .iter()
+            .find(|g| (g.dest.0 - dest.0).abs() <= 2.0 && (g.dest.1 - dest.1).abs() <= 2.0)
+            .map(|g| g.via)
+    }
+
+    /// Remembers that `via` worked for `dest`.
+    fn remember_good(&mut self, dest: (f32, f32), via: (f32, f32)) {
+        if let Some(g) = self
+            .good
+            .iter_mut()
+            .find(|g| (g.dest.0 - dest.0).abs() <= 2.0 && (g.dest.1 - dest.1).abs() <= 2.0)
+        {
+            g.via = via;
+            return;
+        }
+        if self.good.len() >= MAX_GOOD_DETOURS {
+            self.good.remove(0);
+        }
+        self.good.push(GoodDetour { dest, via });
+    }
+
+    /// Forgets the remembered waypoint for `dest` (it ran out unused).
+    fn forget_good(&mut self, dest: (f32, f32)) {
+        self.good.retain(|g| {
+            (g.dest.0 - dest.0).abs() > 2.0 || (g.dest.1 - dest.1).abs() > 2.0
+        });
     }
 }
 
@@ -451,6 +588,88 @@ mod tests {
             Some(via),
             "an expired detour is made again for the same danger"
         );
+    }
+
+    #[test]
+    fn a_waypoint_that_clears_one_danger_but_not_the_next_is_not_taken() {
+        let mut a = Avoid::default();
+        // two monsters at the same point of the line, one on each side: the waypoint
+        // on the far side of the first would walk straight into the second
+        let first = Danger { x: 50.0, y: 5.0, level: 30 };
+        let second = Danger { x: 50.0, y: -20.0, level: 30 };
+        let via = a
+            .route_detour(1_000, (0.0, 0.0), (100.0, 0.0), &[first, second], 10, limits(15.0, 60.0))
+            .expect("a detour");
+        assert!(dist(via, (first.x, first.y)) > 15.0, "{via:?}");
+        assert!(dist(via, (second.x, second.y)) > 15.0, "{via:?}");
+        assert!(via.1 > 0.0, "on the far side of both: {via:?}");
+    }
+
+    #[test]
+    fn a_danger_just_past_the_lookahead_still_gets_a_detour() {
+        let mut a = Avoid::default();
+        // 50 m past the lookahead of 60: inside the grace band, not walked into
+        let danger = Danger { x: 110.0, y: 0.0, level: 15 }; // past the level gap
+        let via = a
+            .route_detour(1_000, (0.0, 0.0), (200.0, 0.0), &[danger], 10, limits(15.0, 60.0))
+            .expect("a detour");
+        assert!(dist(via, (danger.x, danger.y)) > 15.0, "{via:?}");
+        // past the grace band: no detour
+        let mut fresh = Avoid::default();
+        let far = Danger { x: 150.0, y: 0.0, level: 30 };
+        assert_eq!(
+            fresh.route_detour(1_000, (0.0, 0.0), (200.0, 0.0), &[far], 10, limits(15.0, 60.0)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_reached_detour_is_remembered_for_the_same_destination() {
+        let mut a = Avoid::default();
+        // first, two dangers force the +y side
+        let first = Danger { x: 50.0, y: 0.0, level: 30 };
+        let second = Danger { x: 50.0, y: -20.0, level: 30 };
+        let via = a
+            .route_detour(1_000, (0.0, 0.0), (100.0, 0.0), &[first, second], 10, limits(15.0, 60.0))
+            .expect("a detour");
+        assert!(via.1 > 0.0, "{via:?}");
+        // reached: the way goes on, and the side is remembered
+        assert_eq!(
+            a.route_detour(2_000, via, (100.0, 0.0), &[first], 10, limits(15.0, 60.0)),
+            None
+        );
+        // a fresh trip with only the first danger would guess the -y side (first
+        // candidate); the remembered +y side wins
+        let again = a
+            .route_detour(3_000, (0.0, 0.0), (100.0, 0.0), &[first], 10, limits(15.0, 60.0))
+            .expect("a detour");
+        assert_eq!(again, via, "the side that worked is remembered");
+    }
+
+    #[test]
+    fn strikes_are_graded_and_decay_after_the_avoidance() {
+        let mut a = Avoid::default();
+        assert_eq!(a.penalty(55, 0), 1.0, "no record is neutral");
+        assert!(!a.strike(55, 0));
+        assert_eq!(a.penalty(55, 1), 0.5, "one strike only deprioritizes");
+        assert!(!a.avoids_kind(55, 1));
+        assert!(!a.skips(1, 55, 1), "not skipped yet");
+        assert!(a.strike(55, 1000));
+        assert_eq!(a.penalty(55, 1001), 0.0, "two strikes hard-avoid");
+        assert!(a.avoids_kind(55, 1001));
+        // avoid runs out: decay tail at reduced weight, not a hard skip
+        let after_avoid = 1000 + KIND_AVOID_MS + 1;
+        assert_eq!(a.penalty(55, after_avoid), 0.75);
+        assert!(!a.avoids_kind(55, after_avoid));
+        assert!(!a.skips(1, 55, after_avoid));
+        // decay runs out: neutral again
+        assert_eq!(a.penalty(55, after_avoid + KIND_DECAY_MS), 1.0);
+        // a strike inside the decay tail starts fresh, not a re-avoidance
+        let mut b = Avoid::default();
+        b.strike(77, 0);
+        b.strike(77, 1000);
+        assert!(!b.strike(77, 1000 + KIND_AVOID_MS + 1));
+        assert_eq!(b.penalty(77, 1000 + KIND_AVOID_MS + 2), 0.5);
     }
 
     #[test]

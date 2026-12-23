@@ -21,8 +21,10 @@
 //! | `trip.rs` | [`NavState`]: planning, continuations, replans, the walk |
 //! | `planner.rs` | [`plan`] (one search), [`Planner`] (the pool), [`NavWorld`] |
 //! | `metrics.rs` | [`NavMetrics`]: the counters and latency histograms behind `HubStats::nav` |
+//! | `memory.rs` | [`RouteMemory`]: remembered stuck spots and failed routes |
 
 pub mod follow;
+pub mod memory;
 pub mod metrics;
 pub mod planner;
 pub mod trip;
@@ -40,6 +42,7 @@ use parking_lot::Mutex;
 use crate::config::Config;
 use crate::hub::{BotSlot, Hub};
 
+pub use memory::{RouteFailure, RouteMemory};
 pub use metrics::{Fallback, NavMetrics, TripEnd};
 pub use planner::{plan, Job, NavWorld, PlanSpec, Planner};
 pub use trip::{NavLink, NavState, NavStep, StepIn};

@@ -1449,3 +1449,17 @@ fn the_duty_collects_a_sale_mail_and_reports_what_the_detectors_find() {
     let r = report::mail_fault(Fault::Unanswered(Kind::Sold));
     assert_eq!(r.kind, IssueKind::PaymentMissing);
 }
+
+#[test]
+fn the_score_falls_with_distance_health_and_recency() {
+    // 200 m away scores more than the same visit 2 km away
+    assert!(
+        score_of(1.0, 100, 2 * VISIT_GAP_MS, 200.0) > score_of(1.0, 100, 2 * VISIT_GAP_MS, 2000.0)
+    );
+    // just past the gap, at the health gate: less than a rested, healthy visit
+    assert!(
+        score_of(1.0, MIN_HP_PCT, VISIT_GAP_MS, 200.0)
+            < score_of(1.0, 100, 2 * VISIT_GAP_MS, 200.0)
+    );
+    assert_eq!(score_of(0.0, 100, 2 * VISIT_GAP_MS, 200.0), 0.0);
+}

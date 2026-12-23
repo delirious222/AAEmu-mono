@@ -628,9 +628,11 @@ fn a_bot_that_cannot_move_is_replanned_twice_then_side_steps_and_gives_up() {
     };
     assert_eq!(st, MotionStatus::Failed(MoveFailure::Stuck));
     let s = rig.metrics.snapshot(true);
-    assert_eq!(s.stuck_replans, 2, "{s:?}");
+    // two route replans, then one last search on the straight line before the
+    // side steps and the give-up
+    assert_eq!(s.stuck_replans, 3, "{s:?}");
     assert_eq!(s.stuck_events, 5);
-    assert_eq!((s.legacy_fallbacks, s.trips_failed), (1, 1));
+    assert_eq!((s.legacy_fallbacks, s.trips_failed), (2, 1));
     // the failure ends with a stopped update
     assert_eq!(flags(rig.out.last().unwrap()), 0x04);
 }
@@ -662,6 +664,46 @@ fn a_replan_avoids_the_spot_the_bot_got_stuck_on() {
     let s = rig.metrics.snapshot(true);
     assert_eq!((s.stuck_replans, s.queries_inline), (1, 2), "{s:?}");
     // the new route bends around the nodes ahead of the bot
+    let mut second = Vec::new();
+    rig.motion.route_points(&mut second, 32);
+    assert!(second.len() > 2, "{second:?}");
+    assert!(
+        second.iter().any(|p| (p[1] - 50.0).abs() > 1.5),
+        "{second:?}"
+    );
+}
+
+#[test]
+fn a_second_trip_remembers_where_the_first_got_stuck() {
+    // an open field: the first trip plans straight and fails; the second trip to
+    // the same goal is seeded with penalties around the stuck spot, so its first
+    // route already bends around it instead of repeating the failed one
+    let mut rig = Rig::new(
+        testmesh::grid((0.0, 0.0), (40, 20), CELL, |_, _| false),
+        [10.0, 50.0, FLOOR_Z],
+        Opts {
+            run_speed: 0.05,
+            ..Opts::default()
+        },
+    );
+    rig.go(190.0, 50.0, 0.0);
+    rig.tick(1000);
+    let mut first = Vec::new();
+    rig.motion.route_points(&mut first, 32);
+    assert_eq!(first.len(), 2, "a straight line in an open field: {first:?}");
+    let mut seconds = 0;
+    let st = loop {
+        let st = rig.tick(1000);
+        seconds += 1;
+        if st != MotionStatus::Moving {
+            break st;
+        }
+        assert!(seconds < 60);
+    };
+    assert_eq!(st, MotionStatus::Failed(MoveFailure::Stuck));
+    // the same trip again: the first plan already bends around the bad spot
+    rig.go(190.0, 50.0, 0.0);
+    rig.tick(1000);
     let mut second = Vec::new();
     rig.motion.route_points(&mut second, 32);
     assert!(second.len() > 2, "{second:?}");

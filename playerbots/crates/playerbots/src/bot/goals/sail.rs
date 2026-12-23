@@ -210,6 +210,19 @@ pub fn weight(temper: &Temperament) -> f32 {
     0.2 * (0.3 + 0.7 * temper.sailor + 0.5 * temper.merchant)
 }
 
+/// The score of a sailing trip for a bot that passed the gates: the temperament's weight
+/// scaled by health, how long since the last trip, and how close the coast is (a beach
+/// 100 m away is worth more than one 450 m away). Pure, for the tests.
+pub fn score_of(weight: f32, hp_pct: u8, elapsed_ms: u64, coast_m: f32) -> f32 {
+    if weight <= 0.0 {
+        return 0.0;
+    }
+    weight
+        * super::hp_factor(hp_pct, MIN_HP_PCT)
+        * super::since_factor(elapsed_ms, COOLDOWN_MS)
+        * super::distance_factor(coast_m, 250.0)
+}
+
 /// The score of the goal for this tick: 0 unless sailing is on, the bot is settled, healthy, in the
 /// main world, off its cooldown, near a coast and able to get a scroll; the temperament's weight
 /// otherwise. Cheap (a few terrain probes): the brain asks whenever it scores the goals.
@@ -221,9 +234,13 @@ pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
     {
         return 0.0;
     }
+    let mut elapsed = 2 * COOLDOWN_MS;
     if let Some(s) = ctx.state.vehicle.sailor() {
-        if s.last_trip_end_ms != 0 && ctx.now_ms < s.last_trip_end_ms + COOLDOWN_MS {
-            return 0.0;
+        if s.last_trip_end_ms != 0 {
+            if ctx.now_ms < s.last_trip_end_ms + COOLDOWN_MS {
+                return 0.0;
+            }
+            elapsed = ctx.now_ms.saturating_sub(s.last_trip_end_ms);
         }
     }
     let world = ctx.world;
@@ -233,19 +250,22 @@ pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
     if !(ctx.gm_allowed() || ctx.state.item_count(pick.item) > 0) {
         return 0.0;
     }
-    if !coast_near(world, ctx.state.me.pos) {
+    let Some(coast_m) = coast_distance(world, ctx.state.me.pos) else {
         return 0.0;
-    }
-    weight(&ctx.persona.temper)
+    };
+    score_of(
+        weight(&ctx.persona.temper),
+        ctx.state.me.hp_pct(),
+        elapsed,
+        coast_m,
+    )
 }
 
-/// Whether the terrain dips under the sea within a few hundred metres of `pos` (a coast, or the
-/// bot is in the water).
-fn coast_near(world: &World, pos: [f32; 3]) -> bool {
-    if world.baked().terrain.is_none() {
-        return false;
-    }
-    COAST_PROBES_M.iter().any(|&r| {
+/// The nearest probe distance at which the terrain dips under the sea from `pos` (a coast,
+/// or the bot is in the water); `None` when no probe dips.
+fn coast_distance(world: &World, pos: [f32; 3]) -> Option<f32> {
+    world.baked().terrain.as_ref()?;
+    COAST_PROBES_M.iter().copied().find(|&r| {
         (0..12).any(|i| {
             let a = i as f32 * std::f32::consts::TAU / 12.0;
             world

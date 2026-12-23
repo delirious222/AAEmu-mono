@@ -3,7 +3,7 @@
 //!
 //! With `[central] enabled`, the per-bot utility scoring and the LLM director stand down. A sweep
 //! every `[central] tick_ms` (default 100 ms) gives each bot an ordered queue of *intents* (a goal
-//! kind with a priority and a reason); the local brain executes the queue head and reports
+//! kind with a priority, a score and a reason); the local brain executes the queue head and reports
 //! completions and failures back for replanning. The local reflexes stay: combat, survival,
 //! potions, chat, incoming trades and the goal duties (events, deliveries, market deals) run
 //! whatever the queue says.
@@ -12,7 +12,8 @@
 // traits, what the executor reports) and [`knowledge::Knowledge`] (the game data baked once from
 //! the world: zones, their quest levels, the craft levels). A full sweep of 300 bots is a few
 //! microseconds of table lookups; the LLM is never asked ([`llm.director`] is ignored in this
-//! mode) and answers nothing but conversation.
+//! mode) and answers nothing but conversation — the local Ministral model is for chatting with
+//! real players, Central is the planner.
 //!
 //! The executor's side ([`crate::bot::brain`]): take the head intent, start it as a goal, report
 //! how it ended, repeat; an intent the bot cannot run now (cooling down, gated, pack in hand) is
@@ -99,11 +100,12 @@ fn collect_views(hub: &Hub, roster: &SharedRoster) -> rustc_hash::FxHashMap<u32,
                     zone_key: s.zone_key,
                     money: s.gold,
                     dead: s.activity == pb_web::Activity::Dead,
-                    pack_busy: false,
                     has_house: s.has_house,
-                    // the executor's gear report is folded in by the sweep's replan
-                    gear_gap: 0.0,
+                    pos: [s.x, s.y],
                     temperament: entry.temperament,
+                    // the rest comes from the executor's report, folded in by the sweep's
+                    // replan (a bot that never reports plans as a healthy, unreported one)
+                    ..BotView::default()
                 },
             );
         });

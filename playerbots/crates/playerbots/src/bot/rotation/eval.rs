@@ -162,8 +162,52 @@ pub struct PartyView {
     pub dist: f32,
     /// Hit points in percent.
     pub hp_pct: u8,
+    /// Hit point loss, percent per second (`0.0` when hit points rose, held, or too little
+    /// time passed to read a rate from).
+    pub hp_drop_pct_per_sec: f32,
     /// The member is dead (or its hit points are not known to be above zero).
     pub dead: bool,
+}
+
+/// Whether hit points are trending down over recent samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HpTrend {
+    /// Hit points are falling.
+    Falling,
+    /// Hit points rose or held.
+    Stable,
+    /// Hit points rose over the samples kept.
+    Rising,
+}
+
+/// The target's standing as the rotation sees it, for defensive preference.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetQuality {
+    /// The target's hit point trend.
+    pub hp_trend: HpTrend,
+    /// The target's grade (`NpcGradeType`).
+    pub grade: u8,
+    /// How many attackers are around (the target included).
+    pub attackers: u8,
+    /// The target's hit points in percent, when a maximum is known.
+    pub hp_pct: Option<u8>,
+    /// The target resists or is immune to the bot's skills.
+    pub immune: bool,
+    /// The target is dead.
+    pub dead: bool,
+}
+
+impl Default for TargetQuality {
+    fn default() -> Self {
+        TargetQuality {
+            hp_trend: HpTrend::Stable,
+            grade: 1,
+            attackers: 1,
+            hp_pct: None,
+            immune: false,
+            dead: false,
+        }
+    }
 }
 
 /// Everything [`decide`] looks at.
@@ -192,6 +236,10 @@ pub struct Inputs<'a> {
     pub mp: i32,
     /// Labor points.
     pub labor: i16,
+    /// Whether the bot's hit points are falling over recent samples.
+    pub hp_trend: HpTrend,
+    /// The target's standing (grade, attackers, trend, immunity).
+    pub target_quality: TargetQuality,
     /// The target, if any (alive).
     pub target: Option<TargetView>,
     /// The party members the bot can see, the bot itself included (empty without a party).
@@ -719,8 +767,24 @@ fn base_gate(
     None
 }
 
-/// Builds a heal on the lowest living member in the skill's reach. The bot itself is the target
-/// without a party, and is used when its own hit points are the lowest.
+/// Seconds until a member at `hp_pct` reaches 0 at `drop` percent per second; `f32::INFINITY`
+/// when the hit points are not falling.
+fn time_to_death(hp_pct: u8, drop: f32) -> f32 {
+    if drop <= 0.0 {
+        f32::INFINITY
+    } else {
+        f32::from(hp_pct) / drop
+    }
+}
+
+/// The heal priority of a member: lowest time to death first (a member losing hit points fast
+/// is healed before a lower one that is holding), then lowest hit points, then nearest.
+fn heal_priority(hp_pct: u8, drop: f32, dist: f32) -> (f32, u8, f32) {
+    (time_to_death(hp_pct, drop), hp_pct, dist)
+}
+
+/// Builds a heal on the member closest to dying in the skill's reach. The bot itself is the
+/// target without a party, and is used when its own hit points are the most urgent.
 fn try_heal(e: &Entry, inp: &Inputs<'_>, st: &RotState) -> Result<Cast, Gate> {
     let Some(f) = inp.book.facts(e.skill) else {
         return Err(Gate::Unknown);
@@ -738,7 +802,7 @@ fn try_heal(e: &Entry, inp: &Inputs<'_>, st: &RotState) -> Result<Cast, Gate> {
     }
     let reach = reach_of(&f) + RANGE_SLACK;
     let low = f32::from(f.min_range);
-    let mut best: Option<(u8, f32, u32, bool)> = None;
+    let mut best: Option<((f32, u8, f32), u32, bool)> = None;
     let mut me_listed = false;
     for p in inp.party {
         if p.dead {
@@ -752,18 +816,19 @@ fn try_heal(e: &Entry, inp: &Inputs<'_>, st: &RotState) -> Result<Cast, Gate> {
         if p.dist < low || p.dist > reach {
             continue;
         }
-        let cand = (p.hp_pct, p.dist, p.obj, is_me);
-        if best.is_none_or(|b| (cand.0, cand.1) < (b.0, b.1)) {
+        let cand = (heal_priority(p.hp_pct, p.hp_drop_pct_per_sec, p.dist), p.obj, is_me);
+        if best.is_none_or(|b| cand.0 < b.0) {
             best = Some(cand);
         }
     }
     if !me_listed && low == 0.0 {
-        let cand = (inp.hp_pct, 0.0, inp.me_obj, true);
-        if best.is_none_or(|b| (cand.0, cand.1) < (b.0, b.1)) {
+        // the bot's own drop rate is not read here: it competes on hit points alone
+        let cand = (heal_priority(inp.hp_pct, 0.0, 0.0), inp.me_obj, true);
+        if best.is_none_or(|b| cand.0 < b.0) {
             best = Some(cand);
         }
     }
-    let Some((_, _, obj, is_me)) = best else {
+    let Some((_, obj, is_me)) = best else {
         return Err(Gate::Range);
     };
     Ok(Cast {
@@ -874,6 +939,50 @@ fn run_row(
     }
 }
 
+/// Whether the bot or a party member is taking damage fast enough (or is low enough) that a
+/// defensive cast should be preferred over the filler DPS.
+fn under_pressure(inp: &Inputs<'_>) -> bool {
+    inp.hp_trend == HpTrend::Falling
+        || inp.hp_pct <= 40
+        || inp.target_quality.immune
+        || inp
+            .party
+            .iter()
+            .any(|p| !p.dead && p.hp_drop_pct_per_sec > 3.0 && p.hp_pct <= 60)
+}
+
+/// Whether `e` is a defensive cast: a heal, or a self-centred buff.
+fn is_defensive(e: &Entry, inp: &Inputs<'_>) -> bool {
+    e.action == Action::CastHeal
+        || inp
+            .book
+            .facts(e.skill)
+            .is_some_and(|f| aim_of(&f) == Aim::SelfOnly)
+}
+
+/// When under pressure, defensive casts (heals, self buffs) go before the filler DPS, so a
+/// falling bot heals instead of dealing damage it may not live to finish.
+fn try_defensive(
+    rot: &Rotation,
+    inp: &Inputs<'_>,
+    st: &mut RotState,
+    d: &mut Decision,
+    rng: &mut fastrand::Rng,
+) -> bool {
+    if !under_pressure(inp) {
+        return false;
+    }
+    for e in rot.rules.iter().chain(rot.filler.iter()) {
+        if !e.action.casts() || !is_defensive(e, inp) {
+            continue;
+        }
+        if cond(&e.cond, inp, st, rng) && run_row(e, inp, st, rot, d) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Decides what the bot does this tick. See the module docs.
 pub fn decide(
     rot: &Rotation,
@@ -891,6 +1000,9 @@ pub fn decide(
         if cond(&e.cond, inp, st, rng) && run_row(e, inp, st, rot, &mut d) {
             return d;
         }
+    }
+    if try_defensive(rot, inp, st, &mut d, rng) {
+        return d;
     }
     if let Some(e) = pick_filler(rot, inp, st, rng) {
         let target = inp.target.map_or(0, |t| t.obj);
@@ -999,6 +1111,7 @@ mod tests {
         now: u64,
         mp: i32,
         hp_pct: u8,
+        hp_trend: HpTrend,
         gcd_until: u64,
     }
 
@@ -1015,6 +1128,7 @@ mod tests {
                 now: 10_000,
                 mp: 100,
                 hp_pct: 100,
+                hp_trend: HpTrend::Stable,
                 gcd_until: 0,
             }
         }
@@ -1033,6 +1147,8 @@ mod tests {
                 hp_pct: self.hp_pct,
                 mp: self.mp,
                 labor: 50,
+                hp_trend: self.hp_trend,
+                target_quality: TargetQuality::default(),
                 target: self.target,
                 party: &self.party,
                 enemies: &self.enemies,
@@ -1591,6 +1707,7 @@ mod tests {
             pos: [dist, 0.0, 0.0],
             dist,
             hp_pct,
+            hp_drop_pct_per_sec: 0.0,
             dead: false,
         }
     }
@@ -1645,6 +1762,53 @@ mod tests {
         f.party.clear();
         assert_eq!(decide_once(&r, &mut st, &f).cast, None);
         f.hp_pct = 40;
+        assert_eq!(
+            decide_once(&r, &mut st, &f).cast,
+            Some(Cast {
+                skill: 2,
+                kind: CastKind::SelfCast
+            })
+        );
+    }
+
+    #[test]
+    fn a_falling_member_is_healed_before_a_lower_stable_one() {
+        let r = rot(HEAL);
+        let mut f = Fixture::new(&[(2, heal(25))]);
+        f.hp_pct = 100;
+        let mut falling = member(9, 10.0, 50);
+        falling.hp_drop_pct_per_sec = 10.0; // dead in five seconds
+        f.party = vec![member(5, 0.0, 100), falling, member(10, 8.0, 30)];
+        let mut st = RotState::default();
+        assert_eq!(
+            decide_once(&r, &mut st, &f).cast,
+            Some(Cast {
+                skill: 2,
+                kind: CastKind::Ally(9)
+            }),
+            "the member closest to dying wins over the lower stable one"
+        );
+    }
+
+    #[test]
+    fn falling_hit_points_prefer_a_heal_over_the_filler_dps() {
+        // the heal sits below the filler relevance, so only the defensive pre-pass picks it
+        let r = rot(r#"{
+          "id": "t", "skills": {"bolt": 1, "heal": 2},
+          "default": [{"action": "cast", "skill": "bolt", "rel": 11}],
+          "rules": [
+            {"when": {"kind": "partyLowest", "min": 0, "max": 50},
+             "then": [{"action": "castHeal", "skill": "heal", "rel": 5}]}
+          ]
+        }"#);
+        let mut f = Fixture::new(&[(1, hostile(20)), (2, heal(25))]);
+        f.hp_pct = 45;
+        f.party = vec![member(5, 0.0, 45)];
+        let mut st = RotState::default();
+        // stable hit points: the filler DPS
+        assert_eq!(decide_once(&r, &mut st, &f).cast.unwrap().skill, 1);
+        // hit points falling: the heal, before the filler
+        f.hp_trend = HpTrend::Falling;
         assert_eq!(
             decide_once(&r, &mut st, &f).cast,
             Some(Cast {

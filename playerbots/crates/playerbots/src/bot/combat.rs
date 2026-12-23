@@ -30,8 +30,8 @@ use super::goals::duel::{Answer, DuelPhase, DuelWatch};
 use super::motion::{MotionStatus, Pace};
 use super::pvp;
 use super::rotation::{
-    self, CastKind, Decision, Inputs, LearnCtx, Learner, PartyView, RotState, Rotation, SkillBook,
-    TargetView,
+    self, CastKind, Decision, HpTrend, Inputs, LearnCtx, Learner, PartyView, RotState, Rotation,
+    SkillBook, TargetQuality, TargetView,
 };
 use super::state::{dist2d, BotState, Unit, UnitKind, U_MY_SUMMON};
 use super::survival::{self, PullBlock, PullFacts};
@@ -128,7 +128,8 @@ const TRAVEL_REACT_M: f32 = 6.0;
 const RANGE_SLACK: f32 = 0.25;
 /// A duel opponent is only lost beyond this distance (the server ends a duel at 75 m).
 const DUEL_LOST_DISTANCE: f32 = 150.0;
-/// A ranged bot backs away from a player closer than this share of its fighting range.
+/// A ranged bot backs away from a target closer than this share of its fighting range.
+/// Applies to monsters as well as players: a closing monster is kited the same way.
 const KITE_CLOSE: f32 = 0.35;
 /// A kiting step lasts at most this long.
 const KITE_MS: u64 = 2_500;
@@ -213,14 +214,24 @@ impl Loss {
 }
 
 /// What the controller saw of the fight against the current target.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Watch {
     /// Bot clock of the last hit point loss on either side (the engagement before that).
     progress_ms: u64,
-    /// The target's hit points at the last step; `i32::MIN` before the first.
-    target_hp: i32,
     /// The bot's `last_damage_ms` at the last step.
     damage_seen: u64,
+    /// Until then the bot casts nothing (it takes another position).
+    hold_until_ms: u64,
+    /// Bot clock of the first accepted cast.
+    first_accept_ms: u64,
+    /// Bot clock of the first hit point sample of the fight (`0` before any).
+    self_first_ms: u32,
+    /// Bot clock of the last hit point sample of the fight.
+    self_last_ms: u32,
+    /// The target's hit points at the last step; `i32::MIN` before the first.
+    target_hp: i32,
+    /// The target's hit points at the first step of the fight (`i32::MIN` before any).
+    target_first_hp: i32,
     /// The target lost hit points during this fight.
     dealt: bool,
     /// Casts the server refused for an obstacle during this fight.
@@ -229,30 +240,35 @@ struct Watch {
     no_target: u8,
     /// A blocked cast waits for the bot to take another position.
     sidestep: bool,
-    /// Until then the bot casts nothing (it takes another position).
-    hold_until_ms: u64,
     /// Casts at this target the server accepted (`SkillStarted` with result 0).
     accepted: u8,
-    /// Bot clock of the first of them.
-    first_accept_ms: u64,
     /// The "takes no damage" finding was left for this target.
     immune_told: bool,
+    /// The bot's hit point percent at the first sample of the fight.
+    self_first_hp: u8,
+    /// The bot's hit point percent at the last sample of the fight.
+    self_last_hp: u8,
 }
 
 impl Default for Watch {
     fn default() -> Self {
         Watch {
             progress_ms: 0,
-            target_hp: i32::MIN,
             damage_seen: 0,
+            hold_until_ms: 0,
+            first_accept_ms: 0,
+            self_first_ms: 0,
+            self_last_ms: 0,
+            target_hp: i32::MIN,
+            target_first_hp: i32::MIN,
             dealt: false,
             obstacles: 0,
             no_target: 0,
             sidestep: false,
-            hold_until_ms: 0,
             accepted: 0,
-            first_accept_ms: 0,
             immune_told: false,
+            self_first_hp: 0,
+            self_last_hp: 0,
         }
     }
 }
@@ -272,6 +288,49 @@ impl Watch {
             self.progress_ms = now_ms;
         }
         self.target_hp = target_hp;
+        if self.target_first_hp == i32::MIN {
+            self.target_first_hp = target_hp;
+        }
+    }
+
+    /// Notes the bot's hit point percent at `now_ms`, keeping the first and last samples.
+    fn observe_self(&mut self, now_ms: u64, hp_pct: u8) {
+        let at = now_ms as u32;
+        if self.self_first_ms == 0 {
+            self.self_first_ms = at;
+            self.self_first_hp = hp_pct;
+        }
+        self.self_last_ms = at;
+        self.self_last_hp = hp_pct;
+    }
+
+    /// The bot's hit point loss (percent per second) between the first and last samples,
+    /// `0.0` when hit points rose, held, or too little time passed to read a rate from.
+    fn self_drop_pct_per_sec(&self) -> f32 {
+        if self.self_first_ms == 0 || self.self_last_ms == self.self_first_ms {
+            return 0.0;
+        }
+        survival::drop_pct_per_sec(
+            u64::from(self.self_first_ms),
+            self.self_first_hp,
+            u64::from(self.self_last_ms),
+            self.self_last_hp,
+        )
+    }
+
+    /// Whether the bot's hit points are falling over the samples kept.
+    fn self_hp_falling(&self) -> bool {
+        self.self_drop_pct_per_sec() > 0.0
+    }
+
+    /// Whether the target's hit points fell from the first sample to the last.
+    fn target_hp_falling(&self) -> bool {
+        self.target_first_hp != i32::MIN && self.target_hp < self.target_first_hp
+    }
+
+    /// Whether the target's hit points rose from the first sample to the last.
+    fn target_hp_rising(&self) -> bool {
+        self.target_first_hp != i32::MIN && self.target_hp > self.target_first_hp
     }
 
     /// Whether neither side lost a hit point for [`NO_DAMAGE_MS`].
@@ -318,6 +377,88 @@ pub fn pick_skill(
         .map(|c| c.id)
 }
 
+/// The facts a target is scored on, for [`target_score`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TargetCandidate {
+    /// Object id.
+    pub obj: u32,
+    /// Horizontal distance from the bot (metres).
+    pub dist: f32,
+    /// Target level minus the bot's level (negative when the target is weaker).
+    pub level_gap: i16,
+    /// The target's grade (`NpcGradeType`: 1 normal, 2 elite, 3-5/8 boss, 6 weak, 7 strong).
+    pub grade: u8,
+    /// Hostile units around the target that would join the fight, the target included.
+    pub pack: u8,
+    /// The target's hit points in percent, when a maximum is known.
+    pub hp_pct: Option<u8>,
+    /// The target resists or is immune to the bot's skills (heavy skills are wasted on it).
+    pub resistant: bool,
+}
+
+impl TargetCandidate {
+    /// A candidate from a unit's level and grade, for pickers that have no hit point maximum.
+    pub fn from_level_grade(obj: u32, dist: f32, level_gap: i16, grade: u8, pack: u8) -> Self {
+        TargetCandidate {
+            obj,
+            dist,
+            level_gap,
+            grade,
+            pack,
+            hp_pct: None,
+            resistant: false,
+        }
+    }
+}
+
+/// How good a target is to engage: higher is better. Distance is a cost, level gap and grade
+/// are value (a fair, stronger monster is worth more experience than a weak one), a pack
+/// around the target is a cost, low hit points are a finishing opportunity, and a resistant
+/// target is a poor use of the bot's skills. Eligibility (level window, grade limit, pack
+/// limit) stays with [`pull_blocked`]: this only ranks targets that may be fought.
+pub fn target_score(c: &TargetCandidate) -> f32 {
+    let mut score = 10.0 - 0.08 * c.dist;
+    score += 0.6 * c.level_gap.clamp(-3, 3) as f32;
+    score += match c.grade {
+        survival::GRADE_WEAK => -0.5,
+        survival::GRADE_ELITE | survival::GRADE_STRONG => 0.8,
+        g if survival::is_boss(g) => 1.5,
+        _ => 0.0,
+    };
+    score -= 0.7 * c.pack.saturating_sub(1) as f32;
+    if let Some(hp) = c.hp_pct {
+        score += (100.0 - f32::from(hp)) / 100.0;
+    }
+    if c.resistant {
+        score -= 2.0;
+    }
+    score
+}
+
+/// The best of `cands` by [`target_score`], ties broken by the nearer unit. `None` when empty.
+pub fn best_target(cands: impl Iterator<Item = TargetCandidate>) -> Option<TargetCandidate> {
+    let mut best: Option<TargetCandidate> = None;
+    for c in cands {
+        if best.is_none_or(|b| {
+            target_score(&c) > target_score(&b)
+                || (target_score(&c) == target_score(&b) && c.dist < b.dist)
+        }) {
+            best = Some(c);
+        }
+    }
+    best
+}
+
+/// How many hostile-looking units stand within `radius` metres of `pos` (the unit at `pos`
+/// included): the pack a picker would pull with the target.
+fn pack_near(units: &rustc_hash::FxHashMap<u32, Unit>, pos: [f32; 3], radius: f32) -> u8 {
+    units
+        .values()
+        .filter(|u| u.kind == UnitKind::Npc && !u.dead() && u.dist2d(pos) <= radius)
+        .count()
+        .min(u8::MAX as usize) as u8
+}
+
 /// How close the bot walks to a target it wants to fight from `preferred` metres.
 pub fn arrival_radius(preferred: f32) -> f32 {
     (preferred - 1.0).max(1.0)
@@ -326,6 +467,13 @@ pub fn arrival_radius(preferred: f32) -> f32 {
 /// Whether the bot has to move to fight a target `dist` metres away.
 pub fn must_approach(dist: f32, preferred: f32) -> bool {
     dist > preferred + 1.0
+}
+
+/// Whether a ranged bot should back off from a target `dist` metres away: it fights from
+/// `preferred` metres and the target is closer than [`KITE_CLOSE`] of that. Melee bots never
+/// kite, and a `preferred` of 0 (no range known) never kites either.
+pub fn should_kite(range: crate::archetype::RangeKind, dist: f32, preferred: f32) -> bool {
+    range == crate::archetype::RangeKind::Ranged && preferred > 0.0 && dist < preferred * KITE_CLOSE
 }
 
 /// A chase is aimed again when the target stands this far (metres) from the point the bot runs
@@ -554,6 +702,9 @@ pub struct Combat {
     start_hp_pct: u8,
     /// The bot's mana when the fight began.
     start_mp_pct: u8,
+    /// The last hit point percent seen per party member `(obj, ms, pct)`, for drop rates.
+    /// Boxed: a per-bot cache, not worth 72 bytes inline.
+    party_last: Box<SmallVec<[(u32, u64, u8); 4]>>,
 }
 
 impl Default for Combat {
@@ -605,6 +756,7 @@ impl Combat {
             flee_until_ms: 0,
             start_hp_pct: 0,
             start_mp_pct: 0,
+            party_last: Box::new(SmallVec::new()),
         }
     }
 
@@ -715,6 +867,12 @@ impl Combat {
             .map(|_| (self.start_hp_pct, self.start_mp_pct))
     }
 
+    /// How long the current fight has been engaged for, in milliseconds (`0` if the controller
+    /// has not seen the target yet).
+    pub fn fight_duration_ms(&self, now_ms: u64) -> u64 {
+        self.engaged_at_ms.map_or(0, |t| now_ms.saturating_sub(t))
+    }
+
     /// The result of the last [`Combat::tick`].
     pub fn status(&self) -> CombatStatus {
         self.status
@@ -743,6 +901,26 @@ impl Combat {
     /// Whether the current target lost hit points since the controller engaged it.
     pub fn dealt_damage(&self) -> bool {
         self.watch.dealt
+    }
+
+    /// Notes party member `obj` at `hp_pct` and returns its hit point drop (percent per
+    /// second) since the previous sample, `0.0` when hit points rose, held, or the samples
+    /// are too close together to read a rate from.
+    fn party_drop(&mut self, obj: u32, now_ms: u64, hp_pct: u8) -> f32 {
+        let drop = match self.party_last.iter().find(|s| s.0 == obj) {
+            Some(&(_, at, prev)) => survival::drop_pct_per_sec(at, prev, now_ms, hp_pct),
+            None => 0.0,
+        };
+        match self.party_last.iter_mut().find(|s| s.0 == obj) {
+            Some(s) => *s = (obj, now_ms, hp_pct),
+            None => {
+                if self.party_last.len() >= 4 {
+                    self.party_last.remove(0);
+                }
+                self.party_last.push((obj, now_ms, hp_pct));
+            }
+        }
+        drop
     }
 
     /// How the last target was lost; read it when [`Combat::tick`] returned
@@ -1088,9 +1266,20 @@ impl Combat {
         let attackers = u8::try_from(ctx.state.threats.len())
             .unwrap_or(u8::MAX)
             .max(1);
+        // Every step, so the rotation sees a falling trend and `predict_flee` reads a rate.
+        ctx.combat.watch.observe_self(now, ctx.state.me.hp_pct());
         if !is_char
             && ctx.combat.duel_opponent == 0
-            && survival::should_flee(&ctx.cfg.survival, ctx.state.me.hp_pct(), attackers)
+            && (survival::should_flee(&ctx.cfg.survival, ctx.state.me.hp_pct(), attackers) || {
+                // The line is not reached yet, but hit points are falling fast enough
+                // to be dead within seconds: run before it, not at it.
+                survival::predict_flee(
+                    &ctx.cfg.survival,
+                    ctx.state.me.hp_pct(),
+                    ctx.combat.watch.self_drop_pct_per_sec(),
+                    attackers,
+                )
+            })
         {
             if Self::start_monster_flee(ctx, obj, upos) {
                 return CombatStatus::Idle;
@@ -1215,9 +1404,7 @@ impl Combat {
             return CombatStatus::Fighting;
         }
         let want_retreat = decision.retreat
-            || (is_char
-                && persona.archetype.range == crate::archetype::RangeKind::Ranged
-                && dist < preferred * KITE_CLOSE);
+            || should_kite(persona.archetype.range, dist, preferred);
         if want_retreat
             && !casting
             && now >= ctx.combat.next_kite_ms
@@ -1465,6 +1652,7 @@ impl Combat {
             pos: me,
             dist: 0.0,
             hp_pct: me_state.hp_pct(),
+            hp_drop_pct_per_sec: ctx.combat.watch.self_drop_pct_per_sec(),
             dead: me_state.dead,
         });
         if let Some(team) = ctx.state.team().filter(|t| t.in_team()) {
@@ -1498,6 +1686,7 @@ impl Combat {
                     pos,
                     dist: dist2d(me, pos),
                     hp_pct,
+                    hp_drop_pct_per_sec: ctx.combat.party_drop(r.obj_id, now, hp_pct),
                     dead,
                 });
             }
@@ -1512,6 +1701,23 @@ impl Combat {
                     .map_or(1500, |f| u64::from(f.cast_ms).max(500));
                 now.saturating_sub(at) < cast_ms
             });
+        let target_quality = {
+            let unit = ctx.state.units.get(&target);
+            TargetQuality {
+                hp_trend: if c.watch.target_hp_falling() {
+                    HpTrend::Falling
+                } else if c.watch.target_hp_rising() {
+                    HpTrend::Rising
+                } else {
+                    HpTrend::Stable
+                },
+                grade: unit.and_then(|u| world.npc(u.id)).map_or(1, |t| t.grade),
+                attackers: (enemies.len() as u8).max(1),
+                hp_pct: None,
+                immune: c.immune_refused == target,
+                dead: unit.is_some_and(|u| u.dead()),
+            }
+        };
         let inp = Inputs {
             now_ms: now,
             book: world,
@@ -1525,6 +1731,12 @@ impl Combat {
             hp_pct: me_state.hp_pct(),
             mp: me_state.mp,
             labor: me_state.labor,
+            hp_trend: if c.watch.self_hp_falling() {
+                HpTrend::Falling
+            } else {
+                HpTrend::Stable
+            },
+            target_quality,
             target: Some(TargetView {
                 obj: target,
                 pos: upos,
@@ -1903,39 +2115,62 @@ const TRAVEL_LIMITS: ThreatLimits = ThreatLimits {
     react_range: TRAVEL_REACT_M,
 };
 
-/// The nearest monster that targeted the bot within the limits.
+/// Where a unit's template (level, grade) comes from: the world data in production, an empty
+/// table in tests. The target pickers only need the template, not the whole world.
+pub trait NpcSource {
+    /// The template for `template`, if known.
+    fn npc(&self, template: u32) -> Option<&NpcTemplate>;
+}
+
+impl NpcSource for World {
+    fn npc(&self, template: u32) -> Option<&NpcTemplate> {
+        World::npc(self, template)
+    }
+}
+
+/// The monster that targeted the bot within the limits, ranked by [`target_score`] (nearer
+/// first only on a tie), not merely the nearest: a stronger, lonelier attacker is worth
+/// answering than a weak one on top of a crowd.
 fn named_attacker(
+    world: &dyn NpcSource,
+    bot_level: u8,
     threats: &[(u32, u64)],
     units: &rustc_hash::FxHashMap<u32, Unit>,
     me: [f32; 3],
     now_ms: u64,
     limits: &ThreatLimits,
 ) -> Option<u32> {
-    let mut best: Option<(u32, f32)> = None;
-    for &(obj, at) in threats {
+    best_target(threats.iter().copied().filter_map(move |(obj, at)| {
         if now_ms.saturating_sub(at) > limits.window_ms {
-            continue;
+            return None;
         }
-        let Some(u) = units.get(&obj) else {
-            continue;
-        };
+        let u = units.get(&obj)?;
         if u.dead() || u.kind != UnitKind::Npc || u.flags & U_MY_SUMMON != 0 {
-            continue;
+            return None;
         }
         let d = u.dist2d(me);
         if d > limits.max_dist {
-            continue;
+            return None;
         }
-        if best.is_none_or(|b| d < b.1) {
-            best = Some((obj, d));
-        }
-    }
-    best.map(|b| b.0)
+        let t = world.npc(u.id);
+        Some(TargetCandidate::from_level_grade(
+            obj,
+            d,
+            t.map_or(0, |t| t.level as i16 - bot_level as i16),
+            t.map_or(1, |t| t.grade),
+            pack_near(units, u.pos, 10.0),
+        ))
+    }))
+    .map(|c| c.obj)
 }
 
-/// The monster a team member needs help with: one that attacks a member (the nearest first), else
-/// one a member targets. `ok` says whether a unit may be fought (hostile, alive, not given up).
+/// The monster a team member needs help with: one that attacks a member, ranked by
+/// [`target_score`], else one a member targets. `ok` says whether a unit may be fought
+/// (hostile, alive, not given up).
+#[allow(clippy::too_many_arguments)]
 fn assist_target(
+    world: &dyn NpcSource,
+    bot_level: u8,
     team: &super::party::TeamLog,
     units: &rustc_hash::FxHashMap<u32, Unit>,
     me: [f32; 3],
@@ -1943,14 +2178,25 @@ fn assist_target(
     max_dist: f32,
     ok: impl Fn(u32, &Unit) -> bool,
 ) -> Option<u32> {
-    let nearest = |objs: &mut dyn Iterator<Item = u32>| {
-        objs.filter_map(|o| units.get(&o).map(|u| (o, u)))
-            .filter(|(o, u)| u.dist2d(me) <= max_dist && ok(*o, u))
-            .min_by(|a, b| a.1.dist2d(me).total_cmp(&b.1.dist2d(me)))
-            .map(|(o, _)| o)
+    let score = |objs: &mut dyn Iterator<Item = u32>| {
+        best_target(objs.filter_map(|o| {
+            let u = units.get(&o)?;
+            if u.dist2d(me) > max_dist || !ok(o, u) {
+                return None;
+            }
+            let t = world.npc(u.id);
+            Some(TargetCandidate::from_level_grade(
+                o,
+                u.dist2d(me),
+                t.map_or(0, |t| t.level as i16 - bot_level as i16),
+                t.map_or(1, |t| t.grade),
+                pack_near(units, u.pos, 10.0),
+            ))
+        }))
+        .map(|c| c.obj)
     };
-    nearest(&mut team.attackers_at(now_ms).map(|a| a.0))
-        .or_else(|| nearest(&mut team.member_targets_at(now_ms).map(|t| t.1)))
+    score(&mut team.attackers_at(now_ms).map(|a| a.0))
+        .or_else(|| score(&mut team.member_targets_at(now_ms).map(|t| t.1)))
 }
 
 /// The unit to help a team member against; `None` for a bot that is in no team (solo bots
@@ -1960,6 +2206,8 @@ fn pick_assist(ctx: &Ctx<'_>, travelling: bool) -> Option<u32> {
     let faction = ctx.state.me.faction;
     let (world, state, now) = (ctx.world, &*ctx.state, ctx.now_ms);
     assist_target(
+        world,
+        state.me.level,
         team,
         &state.units,
         state.me.pos,
@@ -1995,9 +2243,25 @@ fn pick_threat(ctx: &Ctx<'_>, limits: &ThreatLimits) -> Option<u32> {
                     .is_some_and(|u| ctx.state.avoids(obj, u.id, ctx.now_ms))
             })
             .collect();
-        named_attacker(&threats, &ctx.state.units, me, ctx.now_ms, limits)
+        named_attacker(
+            ctx.world,
+            ctx.state.me.level,
+            &threats,
+            &ctx.state.units,
+            me,
+            ctx.now_ms,
+            limits,
+        )
     } else {
-        named_attacker(&ctx.state.threats, &ctx.state.units, me, ctx.now_ms, limits)
+        named_attacker(
+            ctx.world,
+            ctx.state.me.level,
+            &ctx.state.threats,
+            &ctx.state.units,
+            me,
+            ctx.now_ms,
+            limits,
+        )
     };
     if named.is_some() {
         return named;
@@ -2005,17 +2269,21 @@ fn pick_threat(ctx: &Ctx<'_>, limits: &ThreatLimits) -> Option<u32> {
     if !hurt {
         return None;
     }
-    let mut near: Option<(u32, f32)> = None;
-    for (&obj, u) in &ctx.state.units {
+    best_target(ctx.state.units.iter().filter_map(|(&obj, u)| {
         let d = u.dist2d(me);
         if d > limits.react_range || attackable(ctx.world, ctx.state.me.faction, u).is_none() {
-            continue;
+            return None;
         }
-        if near.is_none_or(|b| d < b.1) {
-            near = Some((obj, d));
-        }
-    }
-    near.map(|n| n.0)
+        let t = ctx.world.npc(u.id);
+        Some(TargetCandidate::from_level_grade(
+            obj,
+            d,
+            t.map_or(0, |t| t.level as i16 - ctx.state.me.level as i16),
+            t.map_or(1, |t| t.grade),
+            pack_near(&ctx.state.units, u.pos, 10.0),
+        ))
+    }))
+    .map(|c| c.obj)
 }
 
 #[cfg(test)]
@@ -2032,6 +2300,20 @@ mod tests {
             ready,
             in_range,
         }
+    }
+
+    #[test]
+    fn a_ranged_bot_kites_a_closing_target_but_a_melee_one_does_not() {
+        use crate::archetype::RangeKind;
+        // too close for a ranged bot: back off, whatever the target is
+        assert!(should_kite(RangeKind::Ranged, 3.0, 20.0));
+        assert!(should_kite(RangeKind::Ranged, 6.9, 20.0));
+        // at fighting range, or with no range known: no kite
+        assert!(!should_kite(RangeKind::Ranged, 7.0, 20.0));
+        assert!(!should_kite(RangeKind::Ranged, 20.0, 20.0));
+        assert!(!should_kite(RangeKind::Ranged, 1.0, 0.0));
+        // melee bots stand and fight
+        assert!(!should_kite(RangeKind::Melee, 1.0, 20.0));
     }
 
     #[test]
@@ -2099,6 +2381,56 @@ mod tests {
         }
     }
 
+    /// No templates at all: pickers score on distance and pack alone.
+    struct EmptySource;
+    impl NpcSource for EmptySource {
+        fn npc(&self, _template: u32) -> Option<&NpcTemplate> {
+            None
+        }
+    }
+
+    #[test]
+    fn target_score_prefers_fair_lone_and_wounded_targets() {
+        let weak_near = TargetCandidate::from_level_grade(1, 5.0, -3, 1, 1);
+        let fair_far = TargetCandidate::from_level_grade(2, 25.0, 0, 1, 1);
+        assert!(
+            target_score(&fair_far) > target_score(&weak_near),
+            "a fair target is worth the walk"
+        );
+        let wounded = TargetCandidate {
+            hp_pct: Some(10),
+            ..fair_far
+        };
+        assert!(
+            target_score(&wounded) > target_score(&fair_far),
+            "a wounded target is a finish"
+        );
+        let crowd = TargetCandidate {
+            pack: 4,
+            ..fair_far
+        };
+        assert!(
+            target_score(&crowd) < target_score(&fair_far),
+            "a pack costs"
+        );
+        let resistant = TargetCandidate {
+            resistant: true,
+            ..fair_far
+        };
+        assert!(
+            target_score(&resistant) < target_score(&fair_far),
+            "resistance wastes skills"
+        );
+        let elite = TargetCandidate::from_level_grade(3, 25.0, 0, survival::GRADE_ELITE, 1);
+        assert!(
+            target_score(&elite) > target_score(&fair_far),
+            "an elite is worth more"
+        );
+        let best = best_target([weak_near, fair_far, crowd].into_iter()).unwrap();
+        assert_eq!(best.obj, 2);
+        assert!(best_target(std::iter::empty()).is_none());
+    }
+
     #[test]
     fn a_travelling_bot_only_turns_on_close_and_current_attackers() {
         let mut units = rustc_hash::FxHashMap::default();
@@ -2110,7 +2442,7 @@ mod tests {
             threats: &[(u32, u64)],
             l: &ThreatLimits,
         ) -> Option<u32> {
-            named_attacker(threats, units, [0.0; 3], 20_000, l)
+            named_attacker(&EmptySource, 5, threats, units, [0.0; 3], 20_000, l)
         }
         // standing: everything that targeted the bot within ten seconds, however far
         assert_eq!(pick(&units, &[(2, now - 9_000)], &FIGHT_LIMITS), Some(2));
@@ -2178,7 +2510,7 @@ mod tests {
         let now = 50_000;
         let ok = |_: u32, _: &Unit| true;
         let pick = |team: &crate::bot::party::TeamLog, max: f32| {
-            assist_target(team, &units, [0.0; 3], now, max, ok)
+            assist_target(&EmptySource, 5, team, &units, [0.0; 3], now, max, ok)
         };
         // nothing is going on
         assert_eq!(pick(&team, ASSIST_M), None);
@@ -2194,7 +2526,16 @@ mod tests {
         assert_eq!(pick(&team, TRAVEL_ASSIST_M), None, "51 is 30 m away");
         // old news is forgotten
         assert_eq!(
-            assist_target(&team, &units, [0.0; 3], now + 2 * 12_000, ASSIST_M, ok),
+            assist_target(
+                &EmptySource,
+                5,
+                &team,
+                &units,
+                [0.0; 3],
+                now + 2 * 12_000,
+                ASSIST_M,
+                ok
+            ),
             None
         );
         // a monster far away is no concern, and a unit the bot may not fight is skipped
@@ -2203,7 +2544,16 @@ mod tests {
         let not_51 = |o: u32, _: &Unit| o != 51;
         team.on_target(2, 51, 1, &units, now - 100);
         assert_eq!(
-            assist_target(&team, &units, [0.0; 3], now, ASSIST_M, not_51),
+            assist_target(
+                &EmptySource,
+                5,
+                &team,
+                &units,
+                [0.0; 3],
+                now,
+                ASSIST_M,
+                not_51
+            ),
             None
         );
         // the bot itself is never the one it helps
@@ -2223,7 +2573,16 @@ mod tests {
         let mut team = team_with(&[(10, 1), (20, 2)]);
         team.on_target(2, 51, 1, &units, 1_000);
         assert_eq!(
-            assist_target(&team, &units, [0.0; 3], 2_000, ASSIST_M, |_, _| true),
+            assist_target(
+                &EmptySource,
+                5,
+                &team,
+                &units,
+                [0.0; 3],
+                2_000,
+                ASSIST_M,
+                |_, _| true
+            ),
             Some(51)
         );
         team.apply(
@@ -2236,7 +2595,16 @@ mod tests {
         );
         assert!(!team.in_team());
         assert_eq!(
-            assist_target(&team, &units, [0.0; 3], 3_100, ASSIST_M, |_, _| true),
+            assist_target(
+                &EmptySource,
+                5,
+                &team,
+                &units,
+                [0.0; 3],
+                3_100,
+                ASSIST_M,
+                |_, _| true
+            ),
             None
         );
     }

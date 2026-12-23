@@ -170,6 +170,18 @@ pub fn weight(temper: &Temperament) -> f32 {
     0.9 * (0.3 + 1.4 * temper.pvp)
 }
 
+/// The score of a war for a bot that passed the gates: the temperament's weight scaled by
+/// health, by how far the nearest spot is, and by how much of the war is left (a war about
+/// to end is worth going for now, a fresh one less urgently). Pure, for the tests.
+pub fn score_of(weight: f32, hp_pct: u8, dist_m: f32, left_s: i64) -> f32 {
+    if weight <= 0.0 {
+        return 0.0;
+    }
+    let left = (left_s.max(0) as f32 / UNKNOWN_LEFT_S as f32).clamp(0.0, 1.0);
+    let urgency = 0.7 + 0.3 * (1.0 - left);
+    weight * super::hp_factor(hp_pct, MIN_HP_PCT) * super::distance_factor(dist_m, 1000.0) * urgency
+}
+
 /// The score of the goal for this tick: 0 unless warzones are on, someone may be attacked, the
 /// bot is settled, healthy, a high enough level, in the main world, off its cooldown, not carrying
 /// a pack and a zone group is at war that it can reach with time left; the temperament's
@@ -200,9 +212,15 @@ pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
         return 0.0;
     }
     if territory_patrol(ctx, |group| available.iter().any(|war| war.group == group)).is_some() {
-        return 2.0;
+        // a guild patrol is a duty, not a whim: high, but still less when hurt
+        return 2.0 * super::hp_factor(me.hp_pct(), MIN_HP_PCT);
     }
-    weight(&ctx.persona.temper)
+    let best = available
+        .iter()
+        .min_by(|a, b| a.dist_m.total_cmp(&b.dist_m))
+        .unwrap();
+    let left = time_left_s(best.end_unix_s, unix_now_s());
+    score_of(weight(&ctx.persona.temper), me.hp_pct(), best.dist_m, left)
 }
 
 // ---- the pure decisions ----------------------------------------------------------------------
@@ -1162,6 +1180,17 @@ mod tests {
             dist_m,
             kills: 0,
         }
+    }
+
+    #[test]
+    fn the_score_falls_with_distance_and_health_and_rises_as_the_war_ends() {
+        // 200 m away scores more than the same war 2 km away
+        assert!(score_of(1.0, 100, 200.0, 300) > score_of(1.0, 100, 2000.0, 300));
+        // at the health gate: less than a healthy bot
+        assert!(score_of(1.0, MIN_HP_PCT, 200.0, 300) < score_of(1.0, 100, 200.0, 300));
+        // a war about to end is worth going for now
+        assert!(score_of(1.0, 100, 200.0, 60) > score_of(1.0, 100, 200.0, UNKNOWN_LEFT_S));
+        assert_eq!(score_of(0.0, 100, 200.0, 300), 0.0);
     }
 
     #[test]

@@ -57,9 +57,9 @@ pub const GATE_TTL_MS: u64 = 30_000;
 /// When the central queue is empty, the brain looks again after this long (the sweep refills
 /// within `[central] tick_ms`).
 const CENTRAL_IDLE_MS: u64 = 200;
-/// How often the brain reports its gear deficit to the central while all is quiet (a gear goal
-/// ending reports at once).
-const GEAR_REPORT_MS: u64 = 30_000;
+/// How often the brain reports what it knows about itself to the central (the gear deficit,
+/// quests ready, labor, danger); a gear goal ending reports at once.
+const CENTRAL_REPORT_MS: u64 = 5_000;
 /// The "nothing runnable of the queue" log line is throttled to this (an empty queue between
 /// two sweeps is normal, the line is only for a bot that would otherwise stand idle).
 const FALLBACK_SAY_MS: u64 = 60_000;
@@ -116,6 +116,9 @@ pub struct ScoreInput {
     pub monsters_near: bool,
     /// The goal that ended last.
     pub last: Option<GoalKind>,
+    /// Whether the last goal failed: a failed goal is discounted, a successful one is boosted,
+    /// so the brain repeats what worked and drops what did not.
+    pub last_failed: bool,
     /// Goals that must not be picked (stubs, cooling down), as a bit per [`GoalKind::index`].
     pub blocked: GoalMask,
 }
@@ -240,7 +243,11 @@ pub fn scores(base: &[f32; GoalKind::COUNT], i: &ScoreInput) -> [f32; GoalKind::
         s[GoalKind::Grind.index()] *= 0.5;
     }
     if let Some(last) = i.last {
-        s[last.index()] *= 0.4;
+        if i.last_failed {
+            s[last.index()] *= 0.4;
+        } else {
+            s[last.index()] *= 1.15;
+        }
     }
     for g in GoalKind::ALL {
         if i.blocked & (1 << g.index()) != 0 || !s[g.index()].is_finite() || s[g.index()] < 0.0 {
@@ -270,6 +277,101 @@ pub fn choose(scores: &[f32; GoalKind::COUNT], rng: &mut fastrand::Rng) -> Optio
         roll -= s;
     }
     last_nonzero
+}
+
+/// One goal in a [`ScoreBreakdown`]: the final score, the base weight it came from, and
+/// how the situation scaled it. Blocked goals (cooldown, gate, disabled) never rank.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScoreEntry {
+    /// The goal.
+    pub kind: GoalKind,
+    /// The final score.
+    pub score: f32,
+    /// The base weight the score started from.
+    pub base: f32,
+    /// `score / base`, or 1.0 for self-scoring goals.
+    pub factor: f32,
+}
+
+/// The top goals of a scoring pass, best first, for the log: what the brain chose and why
+/// it scored that way. The draw stays proportional (see [`choose`]); this only explains it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScoreBreakdown {
+    /// Up to three entries, best first.
+    pub top: SmallVec<[ScoreEntry; 3]>,
+    /// The goal the draw landed on, if any.
+    pub chosen: Option<GoalKind>,
+}
+
+impl ScoreBreakdown {
+    /// The breakdown of `scores` against `base`, with `blocked` marking the goals that
+    /// were not asked. Only positive scores rank; blocked goals never do.
+    pub fn from_scores(
+        scores: &[f32; GoalKind::COUNT],
+        base: &[f32; GoalKind::COUNT],
+        blocked: GoalMask,
+    ) -> ScoreBreakdown {
+        let mut entries: SmallVec<[ScoreEntry; GoalKind::COUNT]> = SmallVec::new();
+        for g in GoalKind::ALL {
+            let i = g.index();
+            if blocked & (1 << i) != 0 {
+                continue;
+            }
+            let score = scores[i];
+            if score <= 0.0 {
+                continue;
+            }
+            let base = base[i];
+            entries.push(ScoreEntry {
+                kind: g,
+                score,
+                base,
+                factor: if base > 0.0 { score / base } else { 1.0 },
+            });
+        }
+        entries.sort_by(|a, b| b.score.total_cmp(&a.score));
+        entries.truncate(3);
+        let top: SmallVec<[ScoreEntry; 3]> = entries.into_iter().collect();
+        ScoreBreakdown { top, chosen: None }
+    }
+
+    /// `top: Quest 1.42, Grind 0.81, Rest 0.32` plus the situation that shaped it.
+    pub fn log_line(&self, hp_pct: u8, last: Option<GoalKind>, needs: &[central::Need]) -> String {
+        let mut line = "scores top:".to_string();
+        for (i, e) in self.top.iter().enumerate() {
+            if i > 0 {
+                line.push_str(", ");
+            }
+            line.push_str(&format!(
+                "{} {:.2} (base {:.2}, x{:.2})",
+                e.kind.name(),
+                e.score,
+                e.base,
+                e.factor
+            ));
+        }
+        if self.top.is_empty() {
+            line.push_str(" none");
+        }
+        line.push_str(&format!("; hp {hp_pct}%"));
+        if let Some(last) = last {
+            line.push_str(&format!(", last {}", last.name()));
+        }
+        if !needs.is_empty() {
+            line.push_str(&format!(
+                ", needs: {}",
+                needs
+                    .iter()
+                    .map(|n| n.text())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+        }
+        if let Some(chosen) = self.chosen {
+            line.push_str(&format!(" => {}", chosen.name()));
+        }
+        line
+    }
 }
 
 /// Until when each goal rests after a failure, on the bot clock. Whole seconds in a `u32` (136
@@ -316,6 +418,40 @@ struct Chat {
 // The goals after Gear score themselves entirely from the live situation.
 const STORED_BASE_WEIGHTS: usize = GoalKind::Gear as usize + 1;
 
+/// The brain's tracking for the dossier's vitals: HP samples over the last 30 seconds and
+/// the death episodes in the last 10 minutes. Boxed: inline it would cost the per-bot
+/// budget about 70 bytes for a few timestamps.
+#[derive(Debug)]
+struct VitalsTrack {
+    /// HP samples `(bot clock seconds, hp percent)`, oldest first, pruned to the last 30
+    /// seconds (sampled every 4 seconds, so 8 samples span it).
+    hp_samples: [(u16, u8); 8],
+    /// How many of `hp_samples` are in use.
+    hp_len: u8,
+    /// Bot clock seconds at the death episodes in the last 10 minutes (at most two are
+    /// kept: the need only asks for two or more).
+    death_times: [u16; 2],
+    /// How many of `death_times` are in use.
+    death_len: u8,
+    /// Whether the bot was dead on the last tick (a new death episode is one false -> true).
+    was_dead: bool,
+    /// The vitals the last tick computed, for the dossier (see [`central::Vitals`]).
+    vitals: central::Vitals,
+}
+
+impl Default for VitalsTrack {
+    fn default() -> VitalsTrack {
+        VitalsTrack {
+            hp_samples: [(0, 100); 8],
+            hp_len: 0,
+            death_times: [0; 2],
+            death_len: 0,
+            was_dead: false,
+            vitals: central::Vitals::default(),
+        }
+    }
+}
+
 /// Chooses and runs goals for one bot. See the module docs.
 #[derive(Debug)]
 pub struct Brain {
@@ -349,13 +485,14 @@ pub struct Brain {
     central_run: (u64, u8),
     /// The zone the bot stood in when the bus last heard of it (a change hints a replan).
     central_zone: Option<u16>,
-    /// When the bot last reported its gear deficit to the central, as the low 32 bits of the bot
-    /// clock (the bus plans the gear goal by it); starts overdue so the first report is due at
-    /// once.
-    gear_report_ms: u32,
+    /// When the bot last reported itself to the central, as the low 32 bits of the bot clock
+    /// (the bus plans by the report); starts overdue so the first report is due at once.
+    central_report_ms: u32,
     /// When the "nothing runnable" fallback last said something in the log, as the low 32 bits
     /// of the bot clock (the line is throttled: an empty queue between two sweeps is normal).
     central_fallback_ms: u32,
+    /// HP and death tracking for the dossier's vitals (boxed, see [`VitalsTrack`]).
+    track: Box<VitalsTrack>,
 }
 
 impl Brain {
@@ -377,11 +514,12 @@ impl Brain {
             party: None,
             forced_fails: 0,
             outcomes: central::Outcomes::default(),
+            track: Box::default(),
             gated: Cell::new((0, 0, 0)),
             ext: None,
             central_run: (0, 0),
             central_zone: None,
-            gear_report_ms: (GEAR_REPORT_MS as u32).wrapping_neg(),
+            central_report_ms: (CENTRAL_REPORT_MS as u32).wrapping_neg(),
             central_fallback_ms: 0,
         }
     }
@@ -490,8 +628,62 @@ impl Brain {
         self.args = Some(args);
     }
 
+    /// Samples HP and counts death episodes for the dossier's vitals (see [`central::Vitals`]).
+    /// Called once per tick, before anything else: the trend is the current HP against the
+    /// oldest sample still inside 30 seconds.
+    fn record_vitals(&mut self, ctx: &Ctx<'_>) {
+        // timestamps in seconds: the windows are 30 seconds and 10 minutes, and a second
+        // is plenty for both
+        let now_s = (ctx.now_ms / 1000) as u16;
+        let hp = ctx.state.me.hp_pct();
+        let t = &mut *self.track;
+        // sample at most every four seconds: eight samples then span about 30 seconds
+        if t.hp_len == 0 || now_s.wrapping_sub(t.hp_samples[t.hp_len as usize - 1].0) >= 4 {
+            if t.hp_len < t.hp_samples.len() as u8 {
+                t.hp_samples[t.hp_len as usize] = (now_s, hp);
+                t.hp_len += 1;
+            } else {
+                // shift the oldest out
+                t.hp_samples.copy_within(1.., 0);
+                t.hp_samples[t.hp_samples.len() - 1] = (now_s, hp);
+            }
+        }
+        while t.hp_len > 0 && now_s.wrapping_sub(t.hp_samples[0].0) > 30 {
+            t.hp_samples.copy_within(1..t.hp_len as usize, 0);
+            t.hp_len -= 1;
+        }
+        let hp_trend = if t.hp_len > 1 {
+            let then = t.hp_samples[0].1;
+            let d = i16::from(hp) - i16::from(then);
+            d.clamp(i16::from(i8::MIN), i16::from(i8::MAX)) as i8
+        } else {
+            0
+        };
+        let dead = ctx.state.me.dead;
+        if dead && !t.was_dead {
+            if t.death_len < t.death_times.len() as u8 {
+                t.death_times[t.death_len as usize] = now_s;
+                t.death_len += 1;
+            } else {
+                // keep only the most recent two
+                t.death_times[0] = t.death_times[1];
+                t.death_times[1] = now_s;
+            }
+        }
+        t.was_dead = dead;
+        while t.death_len > 0 && now_s.wrapping_sub(t.death_times[0]) > 600 {
+            t.death_times.copy_within(1..t.death_len as usize, 0);
+            t.death_len -= 1;
+        }
+        t.vitals = central::Vitals {
+            hp_trend,
+            deaths_recent: t.death_len,
+        };
+    }
+
     /// One brain tick.
     pub fn tick(&mut self, ctx: &mut Ctx<'_>) {
+        self.record_vitals(ctx);
         let interval = ctx.cfg.llm.director_interval_secs;
         let goal = self.goal_name();
         self.chat(&mut *ctx.rng, interval).social.tick(ctx, goal);
@@ -652,12 +844,13 @@ impl Brain {
                 ctx.hub.central.hint(ctx.persona.id);
                 self.central_zone = zone;
             }
-            // the gear report keeps the central's gear rule honest: how far the worn set is
-            // behind the tier, on the bot's own clock (cheap: a pass over the worn slots)
-            if (now as u32).wrapping_sub(self.gear_report_ms) >= GEAR_REPORT_MS as u32 {
-                self.gear_report_ms = now as u32;
-                let gap = super::gear::deficit_now(ctx);
-                ctx.hub.central.observe(ctx.persona.id, gap);
+            // The report keeps the central's rules honest: how far the worn set is behind the
+            // tier, quests ready, labor, danger — on the bot's own clock (cheap: a pass over the
+            // worn slots and the quest log, plus one journal read).
+            if (now as u32).wrapping_sub(self.central_report_ms) >= CENTRAL_REPORT_MS as u32 {
+                self.central_report_ms = now as u32;
+                let report = central_report(ctx, self.track.vitals);
+                ctx.hub.central.observe_report(ctx.persona.id, report);
             }
             // a queue head that outranks the running goal interrupts it
             self.central_preempt(ctx);
@@ -808,7 +1001,7 @@ impl Brain {
                 ctx.hub
                     .central
                     .observe(ctx.persona.id, super::gear::deficit_now(ctx));
-                self.gear_report_ms = ctx.now_ms as u32;
+                self.central_report_ms = ctx.now_ms as u32;
             }
             // the queue flows: the next intent starts after a short breath, not the scoring's gap
             self.next_think_ms = ctx.now_ms + super::goals::jitter_ms(ctx.rng, 100, 300);
@@ -871,7 +1064,7 @@ impl Brain {
             self.start_goal_with(ctx, kind, None, Some(args));
             return;
         }
-        let s = self.scores_now(ctx);
+        let (s, base, blocked) = self.scores_now_full(ctx);
         let kind = match choose(&s, ctx.rng) {
             Some(kind) => kind,
             // (everything but the run is blocked: wait out its cooldown without wandering off)
@@ -882,6 +1075,12 @@ impl Brain {
             }
             None => GoalKind::Wander,
         };
+        // explain the draw: top three, what shaped them, what was chosen
+        let mut breakdown = ScoreBreakdown::from_scores(&s, &base, blocked);
+        breakdown.chosen = Some(kind);
+        let needs = central::needs_of(ctx, self.outcomes, self.track.vitals);
+        ctx.log
+            .debug(breakdown.log_line(ctx.state.me.hp_pct(), self.last, &needs));
         self.start_goal(ctx, kind, None);
     }
 
@@ -1035,6 +1234,15 @@ impl Brain {
     /// The score of every goal for the situation of this tick: the one table both the utility
     /// choice and the director's eligibility read.
     fn scores_now(&self, ctx: &Ctx<'_>) -> [f32; GoalKind::COUNT] {
+        self.scores_now_full(ctx).0
+    }
+
+    /// [`Brain::scores_now`] with the base weights and the blocked mask it used, for the
+    /// breakdown log in [`Brain::pick`].
+    fn scores_now_full(
+        &self,
+        ctx: &Ctx<'_>,
+    ) -> ([f32; GoalKind::COUNT], [f32; GoalKind::COUNT], GoalMask) {
         let mut blocked = self.disabled | self.gated_goals(ctx);
         // (asked again here: the gate answer is cached, a pack can start or end in between)
         let pack_busy = super::goals::trade_run::pack_busy(ctx);
@@ -1064,6 +1272,7 @@ impl Brain {
             mp_pct: ctx.state.me.mp_pct(),
             monsters_near: monsters_near(ctx),
             last: self.last,
+            last_failed: self.outcomes.failed_kind() == self.last,
             blocked,
         };
         let mut base = [0.0; GoalKind::COUNT];
@@ -1125,7 +1334,7 @@ impl Brain {
         // what the bot needs and how it feels (no model: plain rules, see `central`)
         let drive = ctx.cfg.behavior.needs_drive;
         if drive > 0.0 {
-            let needs = central::needs_of(ctx, self.outcomes);
+            let needs = central::needs_of(ctx, self.outcomes, self.track.vitals);
             let lean = central::bias(
                 &needs,
                 self.outcomes.mood(),
@@ -1135,6 +1344,10 @@ impl Brain {
             for (score, factor) in s.iter_mut().zip(lean) {
                 *score *= factor;
             }
+        }
+        // what the bot learned about the zone it stands in (quest record, deaths there)
+        for (score, factor) in s.iter_mut().zip(central::learned_bias_of(ctx)) {
+            *score *= factor;
         }
         if let Some((_, role, master)) = profession::membership(ctx) {
             let available = !master && self.guild_service_available(ctx.now_ms);
@@ -1146,7 +1359,7 @@ impl Brain {
                 }
             }
         }
-        s
+        (s, base, blocked)
     }
 
     fn guild_service_available(&self, now: u64) -> bool {
@@ -1566,7 +1779,7 @@ impl Brain {
             situation.push('\n');
         }
         if ctx.cfg.llm.director_needs {
-            situation.push_str(&central::text(ctx, self.outcomes));
+            situation.push_str(&central::text(ctx, self.outcomes, self.track.vitals));
         }
         if scored.iter().any(|&(goal, _)| goal == GoalKind::Fish) {
             use std::fmt::Write;
@@ -1724,6 +1937,42 @@ impl Brain {
     }
 }
 
+/// What the bot knows about itself for the central's next plan: the worn set's deficit, the
+/// vitals trend, the quest log, labor, the bag, whether it carries a pack, danger, and its
+/// friends. The planner's rules read these, so the queue follows the bot's own situation.
+fn central_report(ctx: &Ctx<'_>, vitals: central::Vitals) -> crate::central::planner::BotReport {
+    use aa_proto::sc_activity::quest_status;
+    let quests = &ctx.state.quests;
+    let bag = super::inventory::summary_of(ctx);
+    let pack_busy =
+        super::goals::trade_run::pack_busy(ctx) || super::goals::fish::carries_catch(ctx);
+    crate::central::planner::BotReport {
+        gear_gap: super::gear::deficit_now(ctx).clamp(0.0, 1.0),
+        mp_pct: ctx.state.me.mp_pct(),
+        hp_trend: vitals.hp_trend,
+        deaths_recent: vitals.deaths_recent,
+        quests_active: quests.active.len(),
+        quests_ready: quests
+            .active
+            .iter()
+            .filter(|q| q.status == quest_status::READY)
+            .count(),
+        quests_done: quests.completed.len(),
+        labor: ctx.state.me.labor,
+        bag_slots: bag.slots_used,
+        bag_items: bag.total_items,
+        potions_low: bag.potions_low(),
+        bag_full: bag.bag_full(),
+        pack_busy,
+        monsters_near: monsters_near(ctx),
+        in_war: ctx.in_war_zone(ctx.state.me.pos[0], ctx.state.me.pos[1]),
+        friends: ctx
+            .hub
+            .journal
+            .read(ctx.persona.id, |j| central::friends_of(&j.relationships).0),
+    }
+}
+
 /// Whether there is something to hit: a fair monster in view, else a known spawn within 100 m.
 fn monsters_near(ctx: &Ctx<'_>) -> bool {
     let me = ctx.state.me.pos;
@@ -1764,6 +2013,7 @@ mod tests {
             mp_pct: 100,
             monsters_near: true,
             last: None,
+            last_failed: false,
             blocked: 0,
         }
     }
@@ -1855,6 +2105,61 @@ mod tests {
     }
 
     #[test]
+    fn a_successful_last_goal_is_boosted_and_a_failed_one_discounted() {
+        let b = base();
+        let mut good = input(100);
+        good.last = Some(GoalKind::Quest);
+        good.last_failed = false;
+        let mut bad = input(100);
+        bad.last = Some(GoalKind::Quest);
+        bad.last_failed = true;
+        let s_good = scores(&b, &good);
+        let s_bad = scores(&b, &bad);
+        assert!(s_good[GoalKind::Quest.index()] > b[GoalKind::Quest.index()]);
+        assert!(s_bad[GoalKind::Quest.index()] < b[GoalKind::Quest.index()]);
+        assert!(s_good[GoalKind::Quest.index()] > s_bad[GoalKind::Quest.index()]);
+    }
+
+    #[test]
+    fn at_twenty_percent_with_monsters_near_and_grind_last_rest_is_top() {
+        // the P0 acceptance case: hurt, monsters around, grind just ended -> Rest wins
+        let b = base();
+        let mut i = input(20);
+        i.monsters_near = true;
+        i.last = Some(GoalKind::Grind);
+        let s = scores(&b, &i);
+        let top = GoalKind::ALL
+            .into_iter()
+            .max_by(|a, b| s[a.index()].total_cmp(&s[b.index()]))
+            .unwrap();
+        assert_eq!(top, GoalKind::Rest);
+        assert!(s[GoalKind::Rest.index()] > s[GoalKind::Quest.index()]);
+        assert!(s[GoalKind::Rest.index()] > s[GoalKind::Grind.index()]);
+    }
+
+    #[test]
+    fn the_breakdown_ranks_the_top_three_and_explains_the_draw() {
+        let b = base();
+        let s = scores(&b, &input(100));
+        let mut breakdown = ScoreBreakdown::from_scores(&s, &b, 0);
+        assert_eq!(breakdown.top.len(), 3);
+        assert!(breakdown.top[0].score >= breakdown.top[1].score);
+        assert!(breakdown.top[1].score >= breakdown.top[2].score);
+        assert!(breakdown.top.iter().all(|e| e.score > 0.0));
+        breakdown.chosen = Some(breakdown.top[0].kind);
+        let line = breakdown.log_line(100, Some(GoalKind::Grind), &[central::Need::Progress]);
+        assert!(line.starts_with("scores top:"), "{line}");
+        assert!(line.contains("hp 100%"), "{line}");
+        assert!(line.contains("last grind"), "{line}");
+        assert!(line.contains("needs:"), "{line}");
+        assert!(line.contains("=>"), "{line}");
+        // a blocked goal never ranks, whatever its base said
+        let blocked = 1 << GoalKind::Quest.index();
+        let breakdown = ScoreBreakdown::from_scores(&s, &b, blocked);
+        assert!(!breakdown.top.iter().any(|e| e.kind == GoalKind::Quest));
+    }
+
+    #[test]
     fn no_monsters_makes_grinding_less_likely() {
         let b = base();
         let mut i = input(100);
@@ -1926,6 +2231,7 @@ mod tests {
         let mut i = input(100);
         let fresh = scores(&b, &i);
         i.last = Some(GoalKind::Wander);
+        i.last_failed = true;
         let after = scores(&b, &i);
         assert!(
             (after[GoalKind::Wander.index()] - fresh[GoalKind::Wander.index()] * 0.4).abs() < 1e-5

@@ -3,7 +3,10 @@
 //! One [`Bus`] lives on the hub. The sweep writes plans into it; each bot's brain reads its head
 //! intent ([`Bus::next_intent`]), starts the goal, and reports how it ended ([`Bus::ended`]). The
 //! brain's calls are a few map operations under one mutex; the sweep holds the same mutex once
-//! per tick.
+//! per tick. A failure is recorded with the number of times the kind failed inside its window,
+//! so the planner can sink a repeated failure below a single bad luck, and the executor reports
+//! what it knows about the bot itself (gear deficit, quests ready, labor, danger) for the bus
+//! to fold into the next sweep's view.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -13,7 +16,7 @@ use rustc_hash::FxHashMap;
 use crate::bot::cmd::GoalKind;
 
 use super::knowledge::Knowledge;
-use super::planner::{self, BotView, Intent};
+use super::planner::{self, BotReport, BotView, FailState, Intent};
 
 /// Bots the hub no longer lists lose their queue after this long (milliseconds).
 const FORGET_AFTER_MS: u64 = 60_000;
@@ -30,12 +33,16 @@ struct BotPlan {
     /// Unix seconds of the last failure of each goal kind (0 = none); a recently failed kind goes
     /// to the tail of the next plan.
     failed_at: [u32; GoalKind::COUNT],
+    /// Unix seconds of the first failure of the kind in its current window (0 = no window).
+    fail_window_start: [u32; GoalKind::COUNT],
+    /// Failures of the kind in the current window.
+    fail_count: [u8; GoalKind::COUNT],
     /// Unix milliseconds of the last plan.
     planned_at: u64,
     /// The executor saw the situation change (a new zone, hurt): replan out of turn.
     hint: bool,
-    /// The gear deficit the executor last reported (0..=1; 0 = nothing said yet).
-    gear_gap: f32,
+    /// The executor's last report of itself; folded into the view the planner plans on.
+    report: BotReport,
 }
 
 /// The queues and the feedback of the central brain. See the module docs.
@@ -98,7 +105,8 @@ impl Bus {
     /// The executor's goal ended: `seq` is the intent it ran (0 for a goal the queue did not
     /// start), `ok` whether it ended without failing. The queue position was already past the
     /// intent when it was handed out; a failure only lowers the kind's standing for the next
-    /// plan ([`planner::FAIL_TTL_SECS`]).
+    /// plan ([`planner::FAIL_TTL_SECS`]), and repeated failures inside
+    /// [`planner::FAIL_WINDOW_SECS`] count as a pattern.
     pub fn ended(&self, id: u32, seq: u64, ok: bool, kind: GoalKind) {
         let mut bots = self.bots.lock();
         let Some(p) = bots.map.get_mut(&id) else {
@@ -106,8 +114,17 @@ impl Bus {
         };
         p.started = 0;
         if seq != 0 && !ok {
-            let now = super::unix_ms() / 1000;
-            p.failed_at[kind.index()] = u32::try_from(now).unwrap_or(u32::MAX);
+            let now = u32::try_from(super::unix_ms() / 1000).unwrap_or(u32::MAX);
+            let i = kind.index();
+            p.failed_at[i] = now;
+            if p.fail_window_start[i] == 0
+                || now.saturating_sub(p.fail_window_start[i]) > planner::FAIL_WINDOW_SECS
+            {
+                p.fail_window_start[i] = now;
+                p.fail_count[i] = 1;
+            } else {
+                p.fail_count[i] = p.fail_count[i].saturating_add(1);
+            }
         }
     }
 
@@ -123,14 +140,24 @@ impl Bus {
     /// folded into the view the planner plans on; a bot the sweep has not seen yet keeps it for
     /// its first plan.
     pub fn observe(&self, id: u32, gear_gap: f32) {
-        let gap = gear_gap.clamp(0.0, 1.0);
+        self.observe_report(id, BotReport::gear_only(gear_gap));
+    }
+
+    /// The executor reported what it knows about itself: the gear deficit, quests ready, labor,
+    /// danger, and the rest ([`BotReport`]). Kept per bot and folded into the view the planner
+    /// plans on at the next sweep.
+    pub fn observe_report(&self, id: u32, report: BotReport) {
         let mut bots = self.bots.lock();
-        bots.map.entry(id).or_default().gear_gap = gap;
+        bots.map.entry(id).or_default().report = report;
     }
 
     /// The gear deficit the executor reported for `id` (0 when it said nothing).
     pub fn gear_gap_of(&self, id: u32) -> f32 {
-        self.bots.lock().map.get(&id).map_or(0.0, |p| p.gear_gap)
+        self.bots
+            .lock()
+            .map
+            .get(&id)
+            .map_or(0.0, |p| p.report.gear_gap)
     }
 
     /// One sweep: replan the bots whose plan is due, at most `budget` of them, round-robin over
@@ -210,26 +237,34 @@ impl Bus {
         let mut left = budget.max(1);
         for shard_ids in due_ids.chunks(due_ids.len().div_ceil(shards.max(1))) {
             for &id in shard_ids {
-                // snapshot the recent failures and the gear report, then plan without the bot's
-                // entry borrowed
-                let (failed, gear_gap) = {
+                // snapshot the failure standing and the executor's report, then plan without
+                // the bot's entry borrowed
+                let (states, report) = {
                     let p = bots.map.get(&id).expect("inserted above");
                     let now_s = now_ms / 1000;
-                    let failed: Vec<GoalKind> = GoalKind::ALL
-                        .iter()
-                        .copied()
-                        .filter(|g| {
-                            let at = p.failed_at[g.index()];
-                            at > 0 && now_s < u64::from(at) + u64::from(planner::FAIL_TTL_SECS)
-                        })
-                        .collect();
-                    (failed, p.gear_gap)
+                    let mut states = [FailState::None; GoalKind::COUNT];
+                    for g in GoalKind::ALL {
+                        let i = g.index();
+                        let repeated = p.fail_count[i] >= planner::FAIL_REPEAT_COUNT
+                            && p.fail_window_start[i] > 0
+                            && now_s
+                                <= u64::from(p.fail_window_start[i])
+                                    + u64::from(planner::FAIL_WINDOW_SECS);
+                        if repeated {
+                            states[i] = FailState::Repeated;
+                        } else if p.failed_at[i] > 0
+                            && now_s < u64::from(p.failed_at[i]) + u64::from(planner::FAIL_TTL_SECS)
+                        {
+                            states[i] = FailState::Recent;
+                        }
+                    }
+                    (states, p.report)
                 };
-                // the view the sweep collected, with the executor's gear report folded in
+                // the view the sweep collected, with the executor's report folded in
                 let mut view = views[&id].clone();
-                view.gear_gap = gear_gap;
+                report.apply(&mut view);
                 let mut seq = self.seq.load(Ordering::Relaxed);
-                let failed_fn = move |g: GoalKind| failed.contains(&g);
+                let failed_fn = move |g: GoalKind| states[g.index()];
                 let plan = planner::plan(&view, k, policy, &failed_fn, &mut seq);
                 let p = bots.map.get_mut(&id).expect("inserted above");
                 p.plan = plan;
@@ -320,10 +355,86 @@ mod tests {
             &view(1, 20),
             &k(),
             &Policy::default(),
-            &move |g| g == failed_kind,
+            &move |g| {
+                if g == failed_kind {
+                    FailState::Recent
+                } else {
+                    FailState::None
+                }
+            },
             &mut seq,
         );
         assert_eq!(plan.last().map(|i| i.kind), Some(first.kind));
+    }
+
+    #[test]
+    fn two_failures_in_the_window_make_a_kind_repeated() {
+        let bus = Bus::new();
+        bus.sweep(&views([(1, 20)]), 0, 10, &k(), &Policy::default(), 1, 5_000);
+        let first = bus.next_intent(1).unwrap();
+        bus.started(1, first.seq);
+        bus.ended(1, first.seq, false, first.kind);
+        // the second failure, a moment later (same real second as far as the window is
+        // concerned), makes the kind a repeated failure
+        bus.ended(1, first.seq, false, first.kind);
+        bus.sweep(
+            &views([(1, 20)]),
+            10_000,
+            10,
+            &k(),
+            &Policy::default(),
+            1,
+            5_000,
+        );
+        let mut seen = Vec::new();
+        while let Some(i) = bus.next_intent(1) {
+            seen.push(i);
+        }
+        assert_eq!(
+            seen.last().map(|i| i.kind),
+            Some(first.kind),
+            "the repeatedly failed kind is the queue's tail"
+        );
+    }
+
+    #[test]
+    fn a_reported_quest_ready_raises_the_quest_in_the_next_plan() {
+        let bus = Bus::new();
+        bus.sweep(&views([(1, 20)]), 0, 10, &k(), &Policy::default(), 1, 5_000);
+        let mut base = Vec::new();
+        while let Some(i) = bus.next_intent(1) {
+            base.push(i);
+        }
+        let quest_base = base
+            .iter()
+            .find(|i| i.kind == GoalKind::Quest)
+            .map(|i| i.score)
+            .unwrap();
+        bus.observe_report(
+            1,
+            BotReport {
+                quests_ready: 2,
+                ..Default::default()
+            },
+        );
+        bus.sweep(
+            &views([(1, 20)]),
+            10_000,
+            10,
+            &k(),
+            &Policy::default(),
+            1,
+            5_000,
+        );
+        let mut seen = Vec::new();
+        while let Some(i) = bus.next_intent(1) {
+            seen.push(i);
+        }
+        let quest = seen.iter().find(|i| i.kind == GoalKind::Quest).unwrap();
+        assert!(
+            quest.score > quest_base,
+            "quests ready lift the quest's score in the next plan"
+        );
     }
 
     #[test]

@@ -34,6 +34,7 @@ pub mod farm;
 pub mod gear;
 pub mod goals;
 pub mod guild;
+pub mod inventory;
 pub mod manner;
 pub mod market;
 pub mod motion;
@@ -1560,6 +1561,22 @@ impl Bot {
             self.deaths.add(DeathCause::of(
                 self.state.units.get(&note.killer).map(|u| u.kind),
             ));
+            // Long-term learning: what killed the bot, and where.
+            {
+                let (journal, id) = (&self.shared.hub.journal, self.entry.id);
+                if let Some(u) = self.state.units.get(&note.killer) {
+                    if u.kind == UnitKind::Npc {
+                        journal.update(id, |j| j.learning.record_death(u.id));
+                    }
+                }
+                if let Some(k) = self
+                    .shared
+                    .world
+                    .zone_key_at(self.state.me.pos[0], self.state.me.pos[1])
+                {
+                    journal.update(id, |j| j.learning.record_zone_death(k));
+                }
+            }
             self.motion.stop();
             self.combat.reset();
             self.mount_gone();
@@ -1751,6 +1768,7 @@ impl Bot {
             if !journal.read(id, |j| j.seen.has_zone(k)) {
                 journal.update(id, |j| j.seen.add_zone(k));
             }
+            journal.update(id, |j| j.learning.record_zone_visit(k, me.level));
         }
         let online_secs = self
             .online_since
@@ -2005,8 +2023,10 @@ mod tests {
         // pointer the behaviour fixes added (about 100 bytes); the merge with origin/main added
         // 40 more: the trade-pack field in the reactions (the death note was already counted by
         // the survival branch); the ride state for the passenger duty added 40 more; the 11
-        // personality traits of the roster's temperament added 24.
-        assert!(size_of::<Bot>() < 3360, "Bot is {} bytes", size_of::<Bot>());
+        // personality traits of the roster's temperament added 24; the P0 vitals track (a boxed
+        // HP/death history in the brain) cost one byte of alignment. The P1 HP-trend samples
+        // (first/last hit points in the fight watch, a boxed party drop cache) cost 16 more.
+        assert!(size_of::<Bot>() < 3377, "Bot is {} bytes", size_of::<Bot>());
         assert!(size_of::<goals::Goal>() <= 160);
         // the command channel slot: boxed orders keep it at the size it had before the travel
         // commands (a `PartyOrder` unboxed would add 8 bytes)

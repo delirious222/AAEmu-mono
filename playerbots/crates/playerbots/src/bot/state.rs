@@ -779,6 +779,14 @@ impl BotState {
             .is_some_and(|a| a.skips(obj, template, now_ms))
     }
 
+    /// How much a monster of NPC `template` counts at `now_ms`, graded (`1.0` when there is
+    /// no record): `0.0` hard-avoided, `0.5` on one strike, `0.75` in the decay tail.
+    pub fn avoid_penalty(&self, template: u32, now_ms: u64) -> f32 {
+        self.avoid
+            .as_ref()
+            .map_or(1.0, |a| a.penalty(template, now_ms))
+    }
+
     /// Records a refused action.
     pub fn push_error(&mut self, e: StateError) {
         if self.errors.len() >= 8 {

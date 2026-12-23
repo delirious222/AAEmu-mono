@@ -549,9 +549,9 @@ impl Motion {
     }
 
     /// Ends the navigation trip, if any, and counts it as `how`.
-    fn nav_end(&mut self, how: TripEnd) {
+    fn nav_end(&mut self, how: TripEnd, now_ms: u64) {
         if let Some(n) = self.nav.as_deref_mut() {
-            n.end(how);
+            n.end(how, now_ms);
         }
     }
 
@@ -563,7 +563,7 @@ impl Motion {
         self.sent_pos = pos;
         self.yaw = yaw;
         self.path.clear();
-        self.nav_end(TripEnd::Cancelled);
+        self.nav_end(TripEnd::Cancelled, now_ms);
         self.status = MotionStatus::Idle;
         self.moving_sent = false;
         self.stop_due = false;
@@ -577,7 +577,7 @@ impl Motion {
         self.obj = 0;
         self.move_obj = 0;
         self.path.clear();
-        self.nav_end(TripEnd::Cancelled);
+        self.nav_end(TripEnd::Cancelled, self.last_tick_ms);
         self.status = MotionStatus::Idle;
         self.moving_sent = false;
         self.stop_due = false;
@@ -715,7 +715,7 @@ impl Motion {
                     now_ms,
                     counted,
                 ),
-                None => n.end(TripEnd::Cancelled),
+                None => n.end(TripEnd::Cancelled, now_ms),
             }
         }
     }
@@ -852,7 +852,7 @@ impl Motion {
         self.status = MotionStatus::Idle;
         let pos = self.pos;
         if let Some(n) = self.nav.as_deref_mut() {
-            n.stopped_at(pos);
+            n.stopped_at(pos, self.last_tick_ms);
         }
     }
 
@@ -873,7 +873,7 @@ impl Motion {
         self.pos = pos;
         self.sent_pos = pos;
         self.life_reset();
-        self.nav_end(TripEnd::Cancelled);
+        self.nav_end(TripEnd::Cancelled, self.last_tick_ms);
         let was_teleport = matches!(self.mode, TripMode::Teleport { .. });
         self.mode = TripMode::None;
         if was_teleport {
@@ -1067,10 +1067,19 @@ impl Motion {
         match self.stuck.observe(now, self.pos) {
             StuckVerdict::Fine => {}
             StuckVerdict::GiveUp => {
-                if let Some(n) = self.nav.as_deref() {
-                    n.note_stuck();
+                // one last replan before giving up: a straight-line trip that never got
+                // its search (or a route whose budget is spent) still gets searched
+                // again from here, and only then is the trip failed
+                let pos = self.pos;
+                let replanned = self
+                    .nav
+                    .as_deref_mut()
+                    .is_some_and(|n| n.on_stuck(pos, now));
+                if replanned {
+                    self.stuck.reset(now, pos);
+                } else {
+                    return self.fail(env, MoveFailure::Stuck);
                 }
-                return self.fail(env, MoveFailure::Stuck);
             }
             StuckVerdict::Sidestep => {
                 // a route is searched again first; the straight line side-steps
@@ -1126,7 +1135,7 @@ impl Motion {
         }
 
         if self.status == MotionStatus::Arrived {
-            self.nav_end(TripEnd::Arrived);
+            self.nav_end(TripEnd::Arrived, now);
             self.send(env, false, (0.0, 0.0));
         } else if heading != (0.0, 0.0) {
             self.moving_tick(env, heading, speed);
@@ -1324,7 +1333,7 @@ impl Motion {
         if let Some(n) = self.nav.as_deref_mut() {
             // (the trip may have been asked for a floor: the new one keeps it)
             let goal_z = n.goal_z();
-            n.end(TripEnd::Cancelled);
+            n.end(TripEnd::Cancelled, now_ms);
             n.begin(self.pos, [x, y], goal_z, self.radius, now_ms, false);
         }
     }
@@ -1430,7 +1439,7 @@ impl Motion {
 
     fn fail(&mut self, env: &mut MotionEnv<'_>, why: MoveFailure) -> MotionStatus {
         self.path.clear();
-        self.nav_end(TripEnd::Failed);
+        self.nav_end(TripEnd::Failed, env.now_ms);
         self.status = MotionStatus::Failed(why);
         self.stop_due = self.moving_sent;
         if self.stop_due {

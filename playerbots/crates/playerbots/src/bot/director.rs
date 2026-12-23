@@ -989,6 +989,7 @@ mod tests {
                 mp_pct: 100,
                 monsters_near: true,
                 last: None,
+                last_failed: false,
                 blocked,
             },
         )
@@ -1069,6 +1070,7 @@ mod tests {
                 mp_pct: 100,
                 monsters_near: true,
                 last: None,
+                last_failed: false,
                 blocked: 0,
             },
         );

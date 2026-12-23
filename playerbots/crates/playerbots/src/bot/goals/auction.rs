@@ -553,6 +553,19 @@ pub fn weight_for(value: u64, temper: &Temperament) -> f32 {
     (0.25 + 0.45 * size) * (0.6 + 0.8 * temper.merchant)
 }
 
+/// The score of a visit for a bot that passed the gates: the weight for what it wants to
+/// do, scaled by health, how long since the last visit, and how far the auctioneer is (a
+/// visit 200 m away scores more than one 2 km away). Pure, for the tests.
+pub fn score_of(weight: f32, hp_pct: u8, elapsed_ms: u64, dist_m: f32) -> f32 {
+    if weight <= 0.0 {
+        return 0.0;
+    }
+    weight
+        * super::hp_factor(hp_pct, MIN_HP_PCT)
+        * super::since_factor(elapsed_ms, VISIT_GAP_MS)
+        * super::distance_factor(dist_m, 1000.0)
+}
+
 /// The score of the goal for this tick: 0 unless the market features are on, the bot is settled,
 /// healthy and in the main world, its last visit is long enough ago, and there is something to do
 /// (goods worth the trip, or gold to spend with `bots.gm_bootstrap` off) and an auctioneer it can
@@ -568,10 +581,14 @@ pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
     {
         return 0.0;
     }
+    let mut elapsed = 2 * VISIT_GAP_MS;
     if let Some(inner) = ctx.state.market.get() {
         let last = inner.auction.last_visit_end_ms;
-        if last != 0 && ctx.now_ms < last + VISIT_GAP_MS {
-            return 0.0;
+        if last != 0 {
+            if ctx.now_ms < last + VISIT_GAP_MS {
+                return 0.0;
+            }
+            elapsed = ctx.now_ms.saturating_sub(last);
         }
     }
     let stacks = sell_stacks_of(ctx, MAX_LISTINGS);
@@ -586,14 +603,18 @@ pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
         return 0.0;
     };
     let p = ctx.state.me.pos;
-    let near = ctx
+    let Some(near) = ctx
         .world
-        .nearest_auctioneer(Vec3::new(p[0], p[1], p[2]), MAX_TRIP_M, |_| false);
-    if near.is_some() {
-        weight
-    } else {
-        0.0
-    }
+        .nearest_auctioneer(Vec3::new(p[0], p[1], p[2]), MAX_TRIP_M, |_| false)
+    else {
+        return 0.0;
+    };
+    score_of(
+        weight,
+        ctx.state.me.hp_pct(),
+        elapsed,
+        near.pos.dist2d(Vec3::new(p[0], p[1], p[2])),
+    )
 }
 
 /// What one step of the background duty found.

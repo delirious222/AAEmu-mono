@@ -110,6 +110,34 @@ pub enum GoalStatus {
     Failed(FailReason),
 }
 
+/// Records a kill of `obj` in the journal's long-term learning, with the hit points the bot
+/// lost (fight start minus now) and how long the fight took. No record when the unit is gone.
+pub fn learn_kill(ctx: &Ctx<'_>, obj: u32) {
+    let Some(template) = ctx.state.units.get(&obj).map(|u| u.id) else {
+        return;
+    };
+    let hp_lost = ctx
+        .combat
+        .fight_start()
+        .map(|(hp, _)| hp.saturating_sub(ctx.state.me.hp_pct()))
+        .unwrap_or(0);
+    let duration = ctx.combat.fight_duration_ms(ctx.now_ms);
+    ctx.hub.journal.update(ctx.persona.id, |j| {
+        j.learning.record_kill(template, hp_lost, duration)
+    });
+}
+
+/// Records a fight against `obj` the bot gave up (lost, or out of reach) in the journal's
+/// long-term learning. No record when the unit is gone.
+pub fn learn_failure(ctx: &Ctx<'_>, obj: u32) {
+    let Some(template) = ctx.state.units.get(&obj).map(|u| u.id) else {
+        return;
+    };
+    ctx.hub
+        .journal
+        .update(ctx.persona.id, |j| j.learning.record_failure(template));
+}
+
 /// The running goal. See the module docs.
 #[derive(Debug)]
 pub enum Goal {
@@ -531,6 +559,44 @@ pub fn jitter_ms(rng: &mut fastrand::Rng, lo: u64, hi: u64) -> u64 {
     }
 }
 
+/// How much a goal wants doing falls off with distance: 1 at the bot's feet, halved at
+/// `scale_m`, a third at twice that. A goal 2 km away scores less than the same goal 200 m
+/// away, so bots do not walk off for things they can do nearby.
+pub fn distance_factor(dist_m: f32, scale_m: f32) -> f32 {
+    if !dist_m.is_finite() || dist_m <= 0.0 {
+        return 1.0;
+    }
+    if scale_m <= 0.0 {
+        return 1.0;
+    }
+    1.0 / (1.0 + dist_m / scale_m)
+}
+
+/// How much health a goal wants doing: 0.6 at the gate's `min_hp` (the goal is only
+/// reachable above it), rising linearly to 1.0 at full health. Gates stay binary; the
+/// score inside them is not.
+pub fn hp_factor(hp_pct: u8, min_hp: u8) -> f32 {
+    let hp = f32::from(hp_pct);
+    let min = f32::from(min_hp);
+    if hp >= 100.0 {
+        return 1.0;
+    }
+    if hp <= min {
+        return 0.6;
+    }
+    0.6 + 0.4 * (hp - min) / (100.0 - min).max(1.0)
+}
+
+/// How much wanting a goal grows with time since it was last done: 0.7 just after the
+/// gap, 1.0 once twice the gap has passed. `elapsed_ms` is since the last run (twice the
+/// gap when it never ran).
+pub fn since_factor(elapsed_ms: u64, gap_ms: u64) -> f32 {
+    if gap_ms == 0 {
+        return 1.0;
+    }
+    0.7 + 0.3 * (elapsed_ms as f32 / (2.0 * gap_ms as f32)).clamp(0.0, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,6 +609,25 @@ mod tests {
         assert!(level_ok(20, 10));
         assert!(!level_ok(20, 9));
         assert!(level_ok(255, 255));
+    }
+
+    #[test]
+    fn distance_penalises_far_goals_and_health_scales_inside_the_gate() {
+        assert!(distance_factor(200.0, 1000.0) > distance_factor(2000.0, 1000.0));
+        assert_eq!(distance_factor(0.0, 1000.0), 1.0);
+        assert!((distance_factor(1000.0, 1000.0) - 0.5).abs() < 1e-6);
+        assert_eq!(hp_factor(100, 70), 1.0);
+        assert_eq!(hp_factor(70, 70), 0.6);
+        assert!(hp_factor(85, 70) > hp_factor(70, 70));
+        assert!(hp_factor(85, 70) < 1.0);
+    }
+
+    #[test]
+    fn wanting_grows_with_time_since_the_last_run() {
+        assert!((since_factor(0, 1000) - 0.7).abs() < 1e-6);
+        assert!((since_factor(2000, 1000) - 1.0).abs() < 1e-6);
+        assert!(since_factor(1000, 1000) > since_factor(0, 1000));
+        assert!(since_factor(1000, 1000) < since_factor(2000, 1000));
     }
 
     #[test]

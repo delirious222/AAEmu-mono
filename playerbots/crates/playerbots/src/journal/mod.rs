@@ -16,6 +16,7 @@
 //! | `sessions` | [`Sessions`] | presence (log-ins, play time) |
 //! | `notes` | [`Notes`] | the LLM and the agent API (short memories in the bot's own words) |
 //! | `gear` | [`GearNotes`] | gear (what the bot learned about its equipment) |
+//! | `learning` | [`Learning`] | long-term learning (monsters, zones, grind spawns) |
 //!
 //! A section must stay small and bounded (a few dozen entries at most: the file holds every bot)
 //! and every field has a serde default, so a journal written by an older build loads.
@@ -26,6 +27,7 @@
 
 mod companions;
 mod gear;
+mod learning;
 mod notes;
 mod seen;
 mod sessions;
@@ -45,6 +47,7 @@ use tokio_util::sync::CancellationToken;
 
 pub use companions::{DungeonDefeat, Mediation, MediationReply, Preference, Relationships};
 pub use gear::GearNotes;
+pub use learning::{Learning, MonsterStats, RouteStats, ZoneStats};
 pub use notes::{Note, Notes, MAX_NOTES, MAX_NOTE_CHARS};
 pub use seen::{Seen, MAX_ZONES};
 pub use sessions::Sessions;
@@ -71,6 +74,8 @@ pub struct Journal {
     pub notes: Notes,
     /// What the bot learned about its gear (the gear feature).
     pub gear: GearNotes,
+    /// What the bot learned from fighting, zones and grind spawns (long-term learning).
+    pub learning: Learning,
     /// Server-confirmed membership in a thief guild, retained after departure.
     pub thief_history: bool,
     /// Structured memories of characters the bot has played with.

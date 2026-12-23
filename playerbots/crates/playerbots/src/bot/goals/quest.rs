@@ -682,6 +682,7 @@ impl Inner {
         match ctx.combat.status() {
             CombatStatus::TargetDead { .. } => {
                 if let Some(obj) = self.fighting.take() {
+                    super::learn_kill(ctx, obj);
                     ctx.hub.contest.release(unit_key(obj), ctx.persona.id);
                     self.note_kill(ctx, obj);
                 }
@@ -1457,6 +1458,11 @@ impl Inner {
         // the hub of this turn-in is the one the next pick avoids while another offers
         let [x, y, _] = ctx.state.me.pos;
         let zone = ctx.world.zone_key_at(x, y);
+        if let Some(zone) = zone {
+            ctx.hub
+                .journal
+                .update(ctx.persona.id, |j| j.learning.record_zone_quest_done(zone));
+        }
         let m = mem(ctx.state);
         m.success(q);
         m.last_zone = zone;
@@ -2323,6 +2329,7 @@ impl Inner {
     /// not be reached (and its whole kind after the second time).
     fn give_up(&mut self, ctx: &mut Ctx<'_>, obj: u32, base_ms: u64, unreachable: bool) {
         let now = ctx.now_ms;
+        super::learn_failure(ctx, obj);
         ctx.hub.contest.release(unit_key(obj), ctx.persona.id);
         if !unreachable {
             self.ignore_for(obj, now + base_ms);

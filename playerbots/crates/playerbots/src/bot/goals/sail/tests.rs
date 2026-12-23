@@ -1290,3 +1290,17 @@ fn a_cutter_rounds_the_end_of_a_wall_inside_the_water() {
     }
     assert!(rounded > 0, "no seed crossed the wall's end");
 }
+
+#[test]
+fn the_score_falls_with_coast_distance_health_and_recency() {
+    use super::{score_of, COOLDOWN_MS};
+    // a close coast, full health, never sailed: the full weight
+    assert!(score_of(1.0, 100, 2 * COOLDOWN_MS, 100.0) > 0.6);
+    // farther coast scores less than a near one
+    assert!(
+        score_of(1.0, 100, 2 * COOLDOWN_MS, 100.0) > score_of(1.0, 100, 2 * COOLDOWN_MS, 450.0)
+    );
+    // just past the cooldown, at the health gate: less than the rested case
+    assert!(score_of(1.0, 60, COOLDOWN_MS, 100.0) < score_of(1.0, 100, 2 * COOLDOWN_MS, 100.0));
+    assert_eq!(score_of(0.0, 100, 2 * COOLDOWN_MS, 100.0), 0.0);
+}

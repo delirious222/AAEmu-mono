@@ -208,7 +208,9 @@ impl Ctx<'_> {
         let world = self.world;
         let faction = self.state.me.faction;
         let level = self.state.me.level;
-        let scan = cfg.travel_lookahead_m.max(cfg.travel_aggro_m).min(straight);
+        let scan = (cfg.travel_lookahead_m + super::avoid::DETOUR_EXTRA_M)
+            .max(cfg.travel_aggro_m)
+            .min(straight);
         let mut dangers: SmallVec<[super::avoid::Danger; 16]> = SmallVec::new();
         world.npc_spawns_within(Vec3::new(me[0], me[1], me[2]), scan, |template, p| {
             if dangers.len() >= 16 {

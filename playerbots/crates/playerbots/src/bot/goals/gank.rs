@@ -224,6 +224,19 @@ pub fn weight(temper: &Temperament) -> f32 {
     0.3 * (0.2 + 1.6 * temper.pvp)
 }
 
+/// The score of an ambush for a bot that passed the gates: the temperament's weight scaled
+/// by how far its health is above the start line and by how far its level is above the
+/// minimum (a level-15 bot at 60% is a worse ambush than a level-25 bot at 95%). Pure, for
+/// the tests.
+pub fn score_of(weight: f32, hp_pct: u8, level: u8, retreat_pct: u8) -> f32 {
+    if weight <= 0.0 {
+        return 0.0;
+    }
+    let above_min = level.saturating_sub(MIN_LEVEL);
+    let level_factor = 0.8 + 0.2 * (f32::from(above_min) / 10.0).clamp(0.0, 1.0);
+    weight * super::hp_factor(hp_pct, start_hp(retreat_pct)) * level_factor
+}
+
 /// The score of the goal for this tick: 0 unless ganking is on, someone may be attacked, the bot
 /// is settled, healthy, a high enough level, in the main world, off its cooldown and not already
 /// carrying a pack; the temperament's [`weight`] otherwise.
@@ -248,7 +261,12 @@ pub fn score(ctx: &Ctx<'_>, _base: f32) -> f32 {
     {
         return 0.0;
     }
-    weight(&ctx.persona.temper)
+    score_of(
+        weight(&ctx.persona.temper),
+        me.hp_pct(),
+        me.level,
+        cfg.pvp.retreat_hp_pct,
+    )
 }
 
 // ---- the pure decisions ----------------------------------------------------------------------
@@ -1033,6 +1051,16 @@ mod tests {
             doodad,
             carrying,
         }
+    }
+
+    #[test]
+    fn the_score_grows_with_health_and_level_above_the_minimum() {
+        // healthy and well above the minimum: the full weight
+        assert!((score_of(1.0, 100, MIN_LEVEL + 10, 35) - 1.0).abs() < 1e-6);
+        // at the start line and at the minimum level: less
+        assert!(score_of(1.0, start_hp(35), MIN_LEVEL, 35) < 0.8);
+        assert!(score_of(1.0, 100, MIN_LEVEL + 10, 35) > score_of(1.0, 100, MIN_LEVEL, 35));
+        assert_eq!(score_of(0.0, 100, MIN_LEVEL + 10, 35), 0.0);
     }
 
     #[test]

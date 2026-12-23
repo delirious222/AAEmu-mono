@@ -20,7 +20,13 @@
 //! * **Stuck.** The controller's stuck detector asks [`NavState::on_stuck`]: the first
 //!   [`MAX_STUCK_REPLANS`] times the route is searched again from where the bot is with the nodes
 //!   on and just ahead of that spot made expensive; after that the trip is the controller's
-//!   straight line with its side steps.
+//!   straight line with its side steps. A trip that failed twice before ([`RouteMemory`])
+//!   gets only one stuck replan, and a straight-line trip gets one last search before the
+//!   side steps.
+//! * **Route memory.** Every trip is remembered ([`RouteMemory`]): stuck spots, failures
+//!   and successes per start/goal cell. The first search of a trip is seeded with penalties
+//!   around the remembered stuck spots of that route, so a route that failed before is
+//!   planned around the bad spot instead of through it again.
 //! * **Answers are matched by ticket.** An answer for anything but the request the trip waits for
 //!   is dropped (counted as stale).
 //!
@@ -34,6 +40,7 @@ use aa_world::geom::Vec3;
 use aa_world::nav::{NavMesh, Path, PathResult};
 
 use super::follow::{self, Route};
+use super::memory::{RouteFailure, RouteMemory};
 use super::metrics::{Fallback, NavMetrics, TripEnd};
 use super::planner::{self, Job, NavWorld, PlanSpec, Planner};
 use crate::bot::motion::{surface_z, Ground, Pace};
@@ -53,6 +60,8 @@ pub const LEGACY_LEG_M: f32 = 280.0;
 pub const MAX_CHAIN: u8 = 10;
 /// Most times one trip is searched again because the bot did not get anywhere.
 pub const MAX_STUCK_REPLANS: u8 = 2;
+/// Stuck replans of a trip whose route failed twice before ([`RouteMemory::blocked`]).
+pub const MAX_STUCK_REPLANS_BLOCKED: u8 = 1;
 /// Trips whose remaining distance (to the stop radius) is shorter than this are the straight line.
 pub const MIN_NAV_M: f32 = 4.0;
 /// Trips of at least this length count in the trip statistics (the chase of a monster that moves
@@ -133,6 +142,8 @@ enum Chain {
 
 #[derive(Debug)]
 struct Trip {
+    /// Where the trip started (the key of its [`RouteMemory`] record).
+    start: [f32; 2],
     goal: [f32; 2],
     /// Height of the goal floor when the caller named one (an NPC on a building or cave floor).
     goal_z: Option<f32>,
@@ -149,6 +160,12 @@ struct Trip {
     chain: Chain,
     chain_steps: u8,
     stuck_replans: u8,
+    /// The route failed twice before: only one stuck replan, not two.
+    blocked: bool,
+    /// The straight-line phase has had its one last search.
+    legacy_replan: bool,
+    /// Where the bot last got stuck on this trip.
+    last_stuck_at: Option<[f32; 2]>,
     /// Velocity of the last step.
     vel: (f32, f32),
     /// Last unit direction of travel.
@@ -205,6 +222,8 @@ pub struct NavState {
     /// The side and distance the bot likes to walk beside the line (metres, signed).
     pref: f32,
     trip: Option<Trip>,
+    /// What this bot has learned about routes (stuck spots, failures, successes).
+    memory: RouteMemory,
 }
 
 impl std::fmt::Debug for NavState {
@@ -269,6 +288,7 @@ impl NavState {
             ticket: 0,
             pref,
             trip: None,
+            memory: RouteMemory::default(),
         }
     }
 
@@ -359,7 +379,7 @@ impl NavState {
                 return;
             }
         }
-        self.end(TripEnd::Cancelled);
+        self.end(TripEnd::Cancelled, now_ms);
         let straight = (d2(pos, goal) - radius).max(0.0);
         let counted = count && straight >= COUNTED_TRIP_M;
         if counted {
@@ -368,7 +388,13 @@ impl NavState {
                 .trips
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
+        // a route that failed twice before is planned around its bad spots and gets
+        // only one stuck replan: it does not get the same route a third time
+        let blocked = counted
+            && self.link.enabled
+            && self.memory.blocked([pos[0], pos[1]], goal, now_ms);
         self.trip = Some(Trip {
+            start: [pos[0], pos[1]],
             goal,
             goal_z,
             radius,
@@ -386,24 +412,57 @@ impl NavState {
             chain: Chain::None,
             chain_steps: 0,
             stuck_replans: 0,
+            blocked,
+            legacy_replan: false,
+            last_stuck_at: None,
             vel: (0.0, 0.0),
             heading: (0.0, 0.0),
         });
     }
 
-    /// The trip is over (or abandoned); counted in the statistics when it was long enough.
-    pub fn end(&mut self, how: TripEnd) {
+    /// The trip is over (or abandoned); counted in the statistics when it was long enough,
+    /// and remembered: an arrival is a successful route, a failure a bad one.
+    pub fn end(&mut self, how: TripEnd, now_ms: u64) {
         if let Some(t) = self.trip.take() {
             if t.counted {
+                match how {
+                    TripEnd::Arrived => {
+                        self.memory.record_success(
+                            now_ms,
+                            t.start,
+                            t.goal,
+                            now_ms.saturating_sub(t.started_ms),
+                        );
+                    }
+                    TripEnd::Failed => {
+                        self.memory.record_failure(
+                            now_ms,
+                            t.start,
+                            t.goal,
+                            if t.stuck_replans > 0 {
+                                RouteFailure::Stuck
+                            } else {
+                                RouteFailure::Timeout
+                            },
+                            t.last_stuck_at,
+                        );
+                    }
+                    TripEnd::Cancelled => {}
+                }
                 self.link.metrics.trip_ended(how, t.walked_m, t.straight_m);
             }
         }
     }
 
+    /// What this bot has learned about routes (see [`RouteMemory`]).
+    pub fn route_memory(&self) -> &RouteMemory {
+        &self.memory
+    }
+
     /// The goal stopped the trip with the bot at `pos` (`Motion::stop`): when that is at the
     /// destination, the trip counts as arrived (goals stop a walk themselves as soon as they are
     /// in range), otherwise as cancelled.
-    pub fn stopped_at(&mut self, pos: [f32; 3]) {
+    pub fn stopped_at(&mut self, pos: [f32; 3], now_ms: u64) {
         let near = self
             .trip
             .as_ref()
@@ -412,7 +471,7 @@ impl NavState {
             TripEnd::Arrived
         } else {
             TripEnd::Cancelled
-        });
+        }, now_ms);
     }
 
     /// Whether a trip is under way.
@@ -568,13 +627,20 @@ impl NavState {
         self.link.metrics.fell_back(why);
     }
 
-    /// Starts the search for the first route of the trip.
+    /// Starts the search for the first route of the trip. The search is seeded with
+    /// penalties around the spots the bot got stuck on this route before, so a route
+    /// that failed before is planned around the bad spot instead of through it again.
     fn start(&mut self, t: &mut Trip, pos: [f32; 3], now_ms: u64) {
         let Some(mesh) = self.mesh() else {
             self.fall_back(t, Fallback::NoMeshForWorld);
             return;
         };
-        match self.request(mesh, pos, t.goal, t.goal_z, Vec::new(), 0, false) {
+        let penalties = if self.link.enabled {
+            self.memory_penalties(&mesh, t, pos, now_ms)
+        } else {
+            Vec::new()
+        };
+        match self.request(mesh, pos, t.goal, t.goal_z, penalties, 0, false) {
             Req::Done(r, final_leg) => self.apply(t, r, final_leg, now_ms),
             Req::Queued(ticket, final_leg) => {
                 t.phase = Phase::Planning {
@@ -584,6 +650,70 @@ impl NavState {
                 }
             }
             Req::Refused(why) => self.fall_back(t, why),
+        }
+    }
+
+    /// Penalties around the stuck spots remembered for this route (see [`RouteMemory`]).
+    fn memory_penalties(
+        &self,
+        mesh: &Arc<NavMesh>,
+        t: &Trip,
+        pos: [f32; 3],
+        now_ms: u64,
+    ) -> Vec<(aa_world::nav::NodeRef, f32)> {
+        let mut penalties = Vec::new();
+        for spot in self.memory.stuck_spots(t.start, t.goal, now_ms) {
+            push_memory_penalties(mesh, &mut penalties, Vec3::new(spot.0, spot.1, pos[2]));
+        }
+        penalties
+    }
+
+    /// How many stuck replans this trip gets: one when the route failed twice before.
+    fn replan_budget(t: &Trip) -> u8 {
+        if t.blocked {
+            MAX_STUCK_REPLANS_BLOCKED
+        } else {
+            MAX_STUCK_REPLANS
+        }
+    }
+
+    /// Searches again from `pos`, with the nodes around `penalties` made expensive.
+    /// Returns whether a new route was searched (the trip is not the straight line).
+    fn replan_from(
+        &mut self,
+        t: &mut Trip,
+        pos: [f32; 3],
+        now_ms: u64,
+        penalties: Vec<(aa_world::nav::NodeRef, f32)>,
+    ) -> bool {
+        let Some(mesh) = self.mesh() else {
+            self.fall_back(t, Fallback::NoMeshForWorld);
+            return false;
+        };
+        t.stuck_replans += 1;
+        self.link
+            .metrics
+            .stuck_replans
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        t.route = None;
+        t.chain = Chain::None;
+        match self.request(mesh, pos, t.goal, t.goal_z, penalties, t.stuck_replans, false) {
+            Req::Done(r, final_leg) => {
+                self.apply(t, r, final_leg, now_ms);
+                t.phase != Phase::Legacy
+            }
+            Req::Queued(ticket, final_leg) => {
+                t.phase = Phase::Planning {
+                    ticket,
+                    since_ms: now_ms,
+                    final_leg,
+                };
+                true
+            }
+            Req::Refused(why) => {
+                self.fall_back(t, why);
+                false
+            }
         }
     }
 
@@ -704,63 +834,40 @@ impl NavState {
 
     /// The stuck detector fired at `pos`. Returns whether the trip took care of it (a new route
     /// was searched); `false` means the controller does its side step on the straight line.
+    /// The spot is remembered ([`RouteMemory`]), so the next trip to this goal does not
+    /// plan through it again. A route phase with replan budget left is searched again from
+    /// `pos`, with the nodes on and just ahead of the spot made expensive; a straight-line
+    /// trip gets one last search before the side steps; a blocked route gets only one.
     pub fn on_stuck(&mut self, pos: [f32; 3], now_ms: u64) -> bool {
         self.note_stuck();
         let Some(mut t) = self.trip.take() else {
             return false;
         };
+        if self.link.enabled && t.counted {
+            self.memory.note_stuck(now_ms, t.start, t.goal, [pos[0], pos[1]]);
+        }
+        t.last_stuck_at = Some([pos[0], pos[1]]);
         let handled = match t.phase {
-            Phase::Following if t.stuck_replans < MAX_STUCK_REPLANS && self.mesh().is_some() => {
-                t.stuck_replans += 1;
-                self.link
-                    .metrics
-                    .stuck_replans
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let mesh = self.mesh().expect("checked above");
+            Phase::Following | Phase::Planning { .. } | Phase::Unplanned
+                if self.mesh().is_some() && t.stuck_replans < Self::replan_budget(&t) =>
+            {
                 // the way ahead is what blocked the bot: make the nodes there expensive
                 let (hx, hy) = t.heading;
-                let mut penalties = Vec::new();
+                let mut penalties = self.memory_penalties(self.mesh().as_ref().unwrap(), &t, pos, now_ms);
                 for ahead in [0.0f32, 2.0, 4.0, 6.0] {
                     let spot = Vec3::new(pos[0] + hx * ahead, pos[1] + hy * ahead, pos[2]);
-                    if let Some(node) = mesh.locate(spot, 3.0) {
-                        penalties.push((node, STUCK_PENALTY_M));
-                        penalties.extend(
-                            mesh.neighbours(node, 0.5)
-                                .into_iter()
-                                .map(|n| (n, STUCK_PENALTY_NEAR_M)),
-                        );
-                    }
+                    push_penalties(self.mesh().as_ref().unwrap(), &mut penalties, spot);
                 }
-                t.route = None;
-                t.chain = Chain::None;
-                match self.request(
-                    mesh,
-                    pos,
-                    t.goal,
-                    t.goal_z,
-                    penalties,
-                    t.stuck_replans,
-                    false,
-                ) {
-                    Req::Done(r, final_leg) => {
-                        self.apply(&mut t, r, final_leg, now_ms);
-                        t.phase != Phase::Legacy
-                    }
-                    Req::Queued(ticket, final_leg) => {
-                        t.phase = Phase::Planning {
-                            ticket,
-                            since_ms: now_ms,
-                            final_leg,
-                        };
-                        true
-                    }
-                    Req::Refused(why) => {
-                        self.fall_back(&mut t, why);
-                        false
-                    }
-                }
+                self.replan_from(&mut t, pos, now_ms, penalties)
             }
-            Phase::Legacy => false,
+            Phase::Legacy if !t.legacy_replan && self.link.enabled && self.mesh().is_some() => {
+                // one last search before the side steps: the straight line may be the
+                // only plan the trip had, and a fresh search from here may find a way
+                t.legacy_replan = true;
+                let mut penalties = self.memory_penalties(self.mesh().as_ref().unwrap(), &t, pos, now_ms);
+                push_penalties(self.mesh().as_ref().unwrap(), &mut penalties, Vec3::new(pos[0], pos[1], pos[2]));
+                self.replan_from(&mut t, pos, now_ms, penalties)
+            }
             _ => {
                 self.fall_back(&mut t, Fallback::Stuck);
                 false
@@ -917,6 +1024,38 @@ impl NavState {
             heading,
             speed,
             arrived,
+        }
+    }
+}
+
+/// Makes the node at `spot` and its neighbours expensive: the spot a bot got stuck on,
+/// the way ahead of it, or a stuck spot remembered from a previous trip.
+fn push_penalties(mesh: &Arc<NavMesh>, penalties: &mut Vec<(aa_world::nav::NodeRef, f32)>, spot: Vec3) {
+    if let Some(node) = mesh.locate(spot, 3.0) {
+        penalties.push((node, STUCK_PENALTY_M));
+        penalties.extend(
+            mesh.neighbours(node, 0.5)
+                .into_iter()
+                .map(|n| (n, STUCK_PENALTY_NEAR_M)),
+        );
+    }
+}
+
+/// Penalties around a stuck spot remembered for this route: the node at the spot and a
+/// ring of nodes around it, so the first plan of a repeat trip bends around the spot
+/// instead of through it. A single node's penalty is straightened away by the funnel
+/// in open terrain; the ring is not.
+fn push_memory_penalties(mesh: &Arc<NavMesh>, penalties: &mut Vec<(aa_world::nav::NodeRef, f32)>, spot: Vec3) {
+    push_penalties(mesh, penalties, spot);
+    for r in [3.0f32, 5.0] {
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::TAU / 8.0;
+            let p = Vec3::new(spot.x + a.cos() * r, spot.y + a.sin() * r, spot.z);
+            if let Some(node) = mesh.locate(p, 3.0) {
+                if !penalties.iter().any(|(n, _)| *n == node) {
+                    penalties.push((node, STUCK_PENALTY_NEAR_M));
+                }
+            }
         }
     }
 }

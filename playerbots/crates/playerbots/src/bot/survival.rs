@@ -183,6 +183,40 @@ pub fn should_flee(cfg: &SurvivalCfg, hp_pct: u8, attackers: u8) -> bool {
     cfg.flee_adds != 0 && attackers >= cfg.flee_adds && hp_pct < cfg.flee_adds_hp_pct
 }
 
+/// Seconds of hit points left, at the hit point loss `drop_pct_per_sec` is losing them.
+/// `None` when the rate is not positive (stable or rising hit points).
+pub fn time_to_death_secs(hp_pct: u8, drop_pct_per_sec: f32) -> Option<f32> {
+    (drop_pct_per_sec > 0.0 && hp_pct > 0).then(|| f32::from(hp_pct) / drop_pct_per_sec)
+}
+
+/// How soon a sustained hit point loss is treated as lethal for [`predict_flee`].
+pub const FLEE_PREDICT_SECS: f32 = 10.0;
+
+/// The hit point loss (percent per second) between two samples, `0.0` when hit points rose,
+/// held, or the samples are too close together to read a rate from. A one-sample burst must
+/// not trigger a flee: callers only feed rates measured over at least a second.
+pub fn drop_pct_per_sec(first_ms: u64, first_hp_pct: u8, now_ms: u64, hp_pct: u8) -> f32 {
+    let span_ms = now_ms.saturating_sub(first_ms);
+    if span_ms < 1_000 || hp_pct >= first_hp_pct {
+        return 0.0;
+    }
+    f32::from(first_hp_pct - hp_pct) * 1000.0 / span_ms as f32
+}
+
+/// Whether the bot should run before the hit point line: it is losing hit points fast enough
+/// to be dead within [`FLEE_PREDICT_SECS`], while still above the line that would already
+/// make [`should_flee`] run. Only a sustained rate counts (see [`drop_pct_per_sec`]), and
+/// only while something is attacking.
+pub fn predict_flee(cfg: &SurvivalCfg, hp_pct: u8, drop_rate: f32, attackers: u8) -> bool {
+    if !cfg.enabled || attackers == 0 {
+        return false;
+    }
+    let Some(secs) = time_to_death_secs(hp_pct, drop_rate) else {
+        return false;
+    };
+    secs < FLEE_PREDICT_SECS && hp_pct < cfg.flee_adds_hp_pct.max(cfg.flee_hp_pct)
+}
+
 /// How long after a resurrection still counts as "just revived" (the rest that follows it is the
 /// extended one).
 pub const POST_REZ_WINDOW_MS: u64 = 15_000;
@@ -499,5 +533,40 @@ mod tests {
             rest_deadline(10_000, 10_000 + cfg.post_rez_rest_ms + 5, &cfg, true),
             10_000 + cfg.post_rez_rest_ms + 5
         );
+    }
+
+    #[test]
+    fn time_to_death_uses_the_sustained_drop_rate() {
+        assert_eq!(time_to_death_secs(50, 5.0), Some(10.0));
+        assert_eq!(time_to_death_secs(50, 0.0), None, "no drop, no clock");
+        assert_eq!(time_to_death_secs(50, -1.0), None, "rising hit points");
+        assert_eq!(time_to_death_secs(0, 5.0), None, "already dead");
+        // 60 -> 48 in 2 s is 6 %/s; a sub-second sample reads no rate at all
+        assert_eq!(drop_pct_per_sec(0, 60, 2000, 48), 6.0);
+        assert_eq!(drop_pct_per_sec(0, 60, 500, 48), 0.0, "too soon");
+        assert_eq!(
+            drop_pct_per_sec(0, 48, 2000, 60),
+            0.0,
+            "healing is not a drop"
+        );
+    }
+
+    #[test]
+    fn predict_flee_runs_before_the_line_when_death_is_close() {
+        let cfg = SurvivalCfg::default();
+        // 55% at 6 %/s: dead in ~9.2 s, above the 40% line, below the 60% adds line
+        assert!(predict_flee(&cfg, 55, 6.0, 1));
+        // 55% at 2 %/s: 27 s left, the line will catch it in time
+        assert!(!predict_flee(&cfg, 55, 2.0, 1));
+        // above the adds line a fast drop alone does not run yet
+        assert!(!predict_flee(&cfg, cfg.flee_adds_hp_pct, 6.0, 1));
+        // no attacker, no drop, or the switch off: no prediction
+        assert!(!predict_flee(&cfg, 55, 6.0, 0));
+        assert!(!predict_flee(&cfg, 55, 0.0, 1));
+        let off = SurvivalCfg {
+            enabled: false,
+            ..cfg
+        };
+        assert!(!predict_flee(&off, 55, 6.0, 1));
     }
 }
