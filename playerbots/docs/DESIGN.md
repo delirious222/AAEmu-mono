@@ -1379,7 +1379,10 @@ silent: the item task in the bag is the success; the 1.2 data's only vendor-sold
 is the free Storm Dash, item 14878, at the honor merchant NPCs), and rides it on its next long
 trip. The brain lets an idle goal (rest, wander) go and starts no other goal while the walk runs;
 a fight or a busy state pauses the buy and freezes its clocks; a give-up backs it off for ten
-minutes.
+minutes. The wiki-style character-panel honor shop / vocation store entries do not exist in this
+client build (the server only syncs the point values via `SCCharacterGamePointsPacket`; no shop
+list packet exists), so the buy is a packet to the world NPC merchant, validated by the server
+from the DB catalog rather than from any shop UI.
 
 **Why not raise a baby mount.** The live-game route (a stablehand, a Vita Seed grown into a Vita
 Root, a baby mount raised in a public stable) exists in this build only as data: stablehand NPCs
