@@ -1603,6 +1603,79 @@ async fn objective_acts_progress_on_their_events() {
 }
 
 #[tokio::test]
+async fn zone_monster_hunt_score_branch_completes_at_the_score_threshold() {
+    let (server, _rec) = server_with(|d| {
+        // Score-based template (score 50, act Count 10): `MaxObjective` is `50 / 10 + 1 = 6`
+        // and RunAct completes at `kills * Count >= score`. This is the branch the non-score
+        // mirror bug does not have: the non-score branch wants `count > Count` while the
+        // objective is capped at `Count`, so it never completes (mirrored C# bug, pinned by
+        // `objective_acts_progress_on_their_events`; decision recorded in Quest-Audit.md).
+        d.add_template(QuestTemplate {
+            score: 50,
+            ..quest(21)
+        });
+        d.add_component(component(211, 21, kind::START));
+        d.add_act(211, 211, 211, 0, ActKind::ConAutoComplete);
+        d.add_component(component(212, 21, kind::PROGRESS));
+        d.add_act(
+            212,
+            212,
+            212,
+            10,
+            ActKind::ObjZoneMonsterHunt {
+                zone_id: 12,
+                use_alias: false,
+                alias_id: 0,
+            },
+        );
+        d.add_component(component(213, 21, kind::READY));
+        d.add_act(
+            213,
+            213,
+            213,
+            0,
+            ActKind::ConReportNpc {
+                npc_id: 1,
+                use_alias: false,
+                alias_id: 0,
+            },
+        );
+    });
+    let mut c = character();
+    with_ctx(&server, &mut c, QuestEnv::default(), |ctx| {
+        let zone = start(ctx, 21);
+        let victim = super::engine::KillUnitInfo {
+            obj_id: 9,
+            npc_template_id: Some(600),
+            ..Default::default()
+        };
+        let killer = super::engine::KillUnitInfo {
+            obj_id: 1,
+            character_id: Some(1),
+            ..Default::default()
+        };
+        let zk = QuestEvent::ZoneKill {
+            zone_group_id: 12,
+            killer,
+            victim,
+        };
+        for _ in 0..4 {
+            ctx.dispatch(&zk).unwrap();
+        }
+        drain(ctx);
+        // 4 kills: 4 * 10 = 40 < 50, still Progress.
+        assert_eq!(ctx.st.quest(zone).unwrap().objectives[0], 4);
+        assert_eq!(step_of(ctx, zone), kind::PROGRESS);
+
+        // 5th kill: 5 * 10 >= 50 -> Ready, under the MaxObjective cap of 6.
+        ctx.dispatch(&zk).unwrap();
+        drain(ctx);
+        assert_eq!(ctx.st.quest(zone).unwrap().objectives[0], 5);
+        assert_eq!(step_of(ctx, zone), kind::READY);
+    });
+}
+
+#[tokio::test]
 async fn mate_level_objective_reads_the_summon_item_level_on_mate_events() {
     let (server, _rec) = server_with(|d| {
         single_act_quest(
