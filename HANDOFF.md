@@ -127,8 +127,13 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   (timer flow); `SCCraftFailed` + six others never-sent by design with PORTING verdicts
   (C# unused / client-only / no server action / done elsewhere); `SCUnitLootingState`
   capture-pending, wire-locked. Oracle-blocked remainder: the three "TODO not verified" craft
-  error pairs (craft.rs:462/677/686) need proj-aa12u. Task 15 checked; next: task 18
-  verification, then the owner push decision.
+  error pairs (craft.rs:462/677/686) need proj-aa12u. Task 15 checked.
+- **Phase 5 (2026-12-26, task 18 verified — premise stale, landed + owner-decided):** the
+  2030 premium end was a C# placeholder; the owner decided 2026-11-03 that the default premium
+  is permanent, and the real payment loads from `aaemu_game.accounts` (PORTING 1471 done;
+  premium tables loaded + applied, pinned at `accounts.rs:424`). AA wallet decision recorded
+  (PORTING 598-601); point-change packets gated off via fset bits (tested). Task 18 checked —
+  **Phase 5 is complete**; the only remaining item is the owner push decision.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -288,10 +293,27 @@ elsewhere via `SCItemTaskSuccess`), `SCMineAmount` (client-only, nothing to send
 trigger — capture-pending, wire-locked). Oracle-blocked remainder: the three "TODO not
 verified" craft error pairs (craft.rs:462/677/686) need proj-aa12u; phase 2 resolves them
 live. Task 15 checked.
-**Next content candidate runnable on this machine:** task 18 premium-state verification
-("appears done — unverified"). After that: owner decision → `git push --force origin main`.
-Oracle-blocked remainders: task 11 `buff_unit_modifiers` semantics, task 15 craft-error
-pairs, tasks 14/17, P1 5/7/8/10.
+**Task 18 verified (2026-12-26, no code change):** premise stale — the premium-until-2030
+end was a C# placeholder (`new DateTime(2030, 1, 1)` for all accounts); the owner decided
+2026-11-03 that the configured default premium is permanent (`connection.rs:51-53/66-69`),
+and the Rust server loads the real payment from `aaemu_game.accounts` with a data-driven
+`premium_state`. PORTING 1471 = done (C# never loaded the premium tables and sent a
+hard-coded `SCUpdatePremiumPoint(1,1,1)`); premium.rs loads + applies `premium_grades`
+(loaded, not applied — recorded; the client derives the grade), `premium_configs`
+(deactivate/disconnect transitions), `premium_benefits` (TimedRewards labor fallback) and
+`pcbang_buffs` (VIP buff), pinned at `accounts.rs:424`. AA wallet: decision recorded
+(PORTING 598-601 — AA prices gone, `CSICSBuyAAPointPacket` unhandled); the cited
+`cash_shop.rs:944` TODO is stale. `SCPremiumPointChanged`/`SCICSExchangeRatio` wire-locked,
+no send sites = the gate-off branch via fset bits (Kr12 test). Task 18 checked.
+**Phase 5 is complete.** Every in-scope P1/P2 backlog item is dispositioned (done,
+annotated-open tasks 9/11, or oracle-blocked); the P3 long tail (tasks 19-25) stays
+unassigned for a future phase. Runnable now: only the owner push decision
+(`git push --force origin main`, pending the two >100 MB `playerbots-data/*.bin`), then
+the CI watch + bundle cleanup. Oracle-blocked remainders: task 11 `buff_unit_modifiers`
+semantics, task 15 craft-error pairs (craft.rs:462/677/686), tasks 14/17, P1 5/6/7/8/10
+(task 6 is the RE enabler for all of them). Phase 2: 622-quest live sample, AoE-policy
+live verification, premium queue lanes + `SCUnitLootingState` trigger (both
+capture-pending), the deferred economy/achievements/`.expect()` list below.
 
 ## 5. Constraints and gotchas
 

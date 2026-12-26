@@ -225,7 +225,25 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   No 10.x oracle (feature removed there) — proj-aa12u is the only reference
   (`X2Racing`, `RACING_STATE/CONDITION/TEXT`). Includes the racing ranking board
   deliberately excluded from `ranking_runtime`.
-- [ ] **18. Real payment/premium state** (M): load `AccountPayment` instead of
+- [x] **18. Real payment/premium state** (M) — dispositioned 2026-12-26 (premise stale;
+  landed + owner-decided): the premium-until-2030 hard-code is a C# artifact — C# used
+  `new DateTime(2030, 1, 1)` as a placeholder end for all accounts; the owner decided
+  2026-11-03 that the configured default premium is permanent (`net/connection.rs:51-53/66-69`),
+  and the Rust server loads the real payment from `aaemu_game.accounts` with a data-driven
+  `premium_state` (method + `[start, end]`, end 0 = permanent). PORTING 1471 = done (C# never
+  loaded `premium_grades`/`premium_benefits`/`premium_configs`/`pcbang_buffs` and sent the
+  hard-coded `SCUpdatePremiumPoint(1,1,1)`); premium.rs loads + applies all four (grades loaded
+  but not applied — recorded, the client derives the grade from the point, `FUN_397a7d10`;
+  configs drive the deactivate/disconnect transitions; benefits feed the TimedRewards labor
+  fallback; pcbang_buffs' one active row grants the VIP buff), pinned at `accounts.rs:424`.
+  The AA-point wallet decision is recorded (PORTING 598-601: AA prices + shortage cover gone,
+  error codes 592/775 kept, `CSICSBuyAAPointPacket` deliberately unhandled; the cited
+  `cash_shop.rs:944` "not implemented" is stale — the line is pagination now).
+  `SCPremiumPointChanged`/`SCICSExchangeRatio` are defined + wire-locked with no send sites =
+  the task's gate-off branch realized via the fset bits (`AaPoint` 44 / `BmMileage` 43,
+  configurable, Kr12 test `features.rs:386-389`). Adjacent recorded gaps: premium queue lanes
+  (PORTING 2498-2499, capture-pending `CAEnterWorld.flag` premium-entrance bit).
+  Load `AccountPayment` instead of
   premium-until-2030 for everyone (`net/connection.rs:38`, `services/accounts.rs:168`);
   read `premium_benefits/configs/grades`; decide the AA-point wallet
   (`cash_shop.rs:944` "not implemented") and send `SCPremiumPointChanged`/
