@@ -176,6 +176,13 @@ targets are not recoverable without the RE oracle (the Ghidra project and client
 not on this machine); the findings remain open in the ledger as content-blocked mirrors of
 retail data corruption, per the optional-versus-unavoidable distinction above.
 
+Adjacent find while dispositioning FEATURE-GAP task 12 (2026-12-26): 79 of the 607
+`QuestActObjMonsterGroupHunt` and 306 of the 896 `QuestActObjMonsterHunt` `quest_acts` rows
+reference components that do not exist in `quest_components` — the acts are unreachable,
+the same corruption class as the two `QuestActObjZoneMonsterHunt` rows above. The 8
+`quest_act_obj_monster_group_hunts` rows whose groups have no `quest_monster_npcs` mapping
+are all inside the 79. Per-quest playability impact belongs to the 622-quest live sample.
+
 ## Follow-up validation
 
 The targeted regressions cover timed reload and offline expiry, victim aggro

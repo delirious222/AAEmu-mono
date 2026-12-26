@@ -121,8 +121,27 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   `buff_breakers` (661, client loader `LoadBuffBreakersRelation`), `buff_mount_skills`
   (64), `buff_unit_modifiers` (17) in `systems/skills/data.rs`; apply diminishing/break
   rules in the buff engine with tests per category.
-- [ ] **12. NPC groups, linked aggro, interaction/friendship** (M–L): load
-  `npc_aggro_links` (643) + `aggro_links` (130), `npc_groups`/`npc_group_members`
+- [x] **12. NPC groups, linked aggro, interaction/friendship** (M–L) — dispositioned
+  2026-12-26 (landed or mirror-decided; no code change): `npc_aggro_links` (643) +
+  `aggro_links` (130) load (`npc/data.rs::load_aggro_links`, dedupe + bad-row skip) and
+  feed `behaviors.rs::share_group` (AGGROLINK-1: group members help each other even when
+  the template declines; data-inferred, capture-pending); `npc_groups`/`npc_group_members`
+  load at spawn and drive formation + `aggro_rule_id` 1/2 aggro paths (`ai::group_tests`);
+  `ai_files` dispatch is data-driven via `npcs.ai_file_id` (NLua differential over 2 489
+  `npc_ai_params` rows), all 15 names are implemented behaviors or no-AI by design
+  (`siegeweapon_place`/`bomb`, `flow_tests` pinned), the `param_template` column has no
+  consumer (cosmetic); the typeless interaction family is ported byte-exact + flow-tested
+  (`PORTING.md` packet table; status/zone/skill-list pins in `flow_tests`), the
+  world-interaction subset stays defined-only capture-blocked, `SCNpcFriendship*` has no
+  1.2 mechanic (`track_friendship` false for every NPC — nothing to send);
+  `quest_monster_groups` (594) is a name-only table with no loader — the hunt mechanism
+  uses `quest_monster_npcs` (589/589 ids resolve) + `quest_act_obj_monster_group_hunts` +
+  the `events.rs` producer, and its 8 unmapped-group detail rows are dead anyway (all 9
+  referencing act rows lack components; adjacent: 79/607 GroupHunt + 306/896 MonsterHunt
+  act rows carry missing components — task-9-class data corruption, the live sample covers
+  playability). The `CLIENT-DB-GAP-AUDIT.md` 169 line "Linked-aggro and group membership
+  not data-driven" is stale.
+  Load `npc_aggro_links` (643) + `aggro_links` (130), `npc_groups`/`npc_group_members`
   (158/571), `ai_files` (15); add the typeless interaction packets
   (`SCNpcInteraction*`, `SCWorldInteraction*`, `SCNpcFriendship*`, 0x07c–0x083) using
   `npc_interactions`/`npc_interaction_sets` (114/111). Oracle: proj-aa12u loaders

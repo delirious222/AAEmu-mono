@@ -99,6 +99,16 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   error paths); the audit's "not enforced from data" line conflated the unused name-only
   `housing_deco_limits` table with the enforced limits data. Task 16 checked off; next
   candidates: task 12 aggro-links data, task 15 economy-feedback senders.
+- **Phase 5 (2026-12-26, task 12 dispositioned — no code change):** aggro-links + group
+  data is loaded and consumed (`load_aggro_links` → `share_group` AGGROLINK-1; formation +
+  `aggro_rule_id` 1/2 paths, `ai::group_tests`); `ai_files` dispatch is data-driven via
+  `npcs.ai_file_id` (NLua differential; `param_template` cosmetic); the interaction family
+  is ported byte-exact + flow-tested (world-interaction subset capture-blocked;
+  `SCNpcFriendship*` data-inert — `track_friendship` false everywhere);
+  `quest_monster_groups` is name-only (hunts use `quest_monster_npcs`, 589/589 resolve).
+  Audit line 169 is stale. Adjacent find: 79/607 GroupHunt + 306/896 MonsterHunt act rows
+  carry missing components (task-9 class). Task 12 checked; next candidates: task 13
+  character limits, task 11 remainder, task 15 senders.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -219,10 +229,23 @@ client `CanDecorateHouse`) and is real-data consistent (99/99 `housing_deco_limi
 resolve; `access_tests` pins both error paths); the `CLIENT-DB-GAP-AUDIT.md` 181 line
 conflated the unused name-only `housing_deco_limits` table with the enforced data. Task 16
 checked off.
-**Next content candidates runnable on this machine:** task 12 aggro-links data portion
-(`npc_aggro_links`/`aggro_links`/`ai_files` unloaded; the typeless interaction packets
-need the oracle), task 15 economy-feedback senders (the four craft-error verifications need
-the oracle; phase 2 resolves them live).
+**Task 12 dispositioned (2026-12-26, no code change):** every portion landed or
+mirror-decided — `npc_aggro_links`/`aggro_links` loaded + consumed (`share_group`,
+AGGROLINK-1 capture-pending), `npc_groups`/`npc_group_members` drive formation + aggro
+rules (`ai::group_tests`), `ai_files` dispatch data-driven via `npcs.ai_file_id` (NLua
+differential; `param_template` cosmetic; `siegeweapon_place`/`bomb` no-AI by design,
+`flow_tests` pinned), interaction packets ported byte-exact + flow-tested (world-interaction
+subset capture-blocked; `SCNpcFriendship*` data-inert — `track_friendship` false for every
+NPC), `quest_monster_groups` name-only (hunts use `quest_monster_npcs`, 589/589 resolve;
+its 8 unmapped-group detail rows are dead anyway — all 9 act rows lack components).
+Adjacent data find: 79/607 GroupHunt + 306/896 MonsterHunt act rows carry missing
+components (task-9-class corruption; the 622-quest live sample covers playability).
+`CLIENT-DB-GAP-AUDIT.md` 169 "not data-driven" is stale. Task 12 checked off.
+**Next content candidates runnable on this machine:** task 13 character limits (S —
+`resurrection_waiting_times`/`unit_attribute_limits`/`character_p_stat_limits`/
+`allow_to_equip_slots` vs equip code), task 11 CC/buff rules remainder (verify per
+category), task 15 economy-feedback senders (the four craft-error verifications need the
+oracle; phase 2 resolves them live).
 
 ## 5. Constraints and gotchas
 
