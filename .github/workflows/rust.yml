@@ -67,6 +67,26 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  playerbots-clippy:
+    name: playerbots clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Toolchain versions (pinned by rust-toolchain.toml)
+        run: rustc -V && cargo -V && cargo clippy -V
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: playerbots
+      # playerbots is its own cargo workspace (playerbots/Cargo.toml); the repo-root
+      # rust-toolchain.toml still pins its toolchain. -D warnings is enforced here
+      # (HANDOFF phase 4: manifest/lint warnings cleaned up 2026-12-26).
+      - name: Clippy
+        working-directory: playerbots
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
   test:
     name: build & test (${{ matrix.os }})
     strategy:
