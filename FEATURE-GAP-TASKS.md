@@ -420,9 +420,11 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   SQL now, the "later phase" comment is gone; login limits are already config
   (`character_slots.rs` `DEFAULT_MAX_CHARACTERS_PER_ACCOUNT` feeds
   `Login:MaxCharactersPerAccount` + `Characters:MaxPerAccount`; purchased slots add via
-  `accounts.extra_character_slots`). Adjacent stale comments flagged for a later pass:
-  `db_character.rs:396` "mail returns are a later phase" (mail_return landed:
-  `mail.rs`/`mail_character.rs`/`bridges.rs`), `:665` quest evaluation "later phase"
-  (`quest_map.rs` live), `:331` houses (deletion wired at `:397`). Original ask: drop or
+  `accounts.extra_character_slots`). Adjacent stale comments flagged, then fixed the same day (the comments now point at
+  where the features live): `db_character.rs:396` "mail returns are a later phase"
+  (mail_return landed: `mail.rs`/`mail_character.rs`/`bridges.rs`), `:665` quest
+  evaluation "later phase" (`quests/acts.rs` `request_evaluation` + `engine.rs`
+  `ResetDailyQuests` live), `:331` houses (loaded with NPC spawns, `housing/mod.rs:100`;
+  deletion wired at `:397`). Original ask: drop or
   use dead MySQL tables `cash_shop_item` and `mails_items` (`SQL/updates/…` + base files);
   refresh stale headers; login limits become config.

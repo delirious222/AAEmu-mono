@@ -160,7 +160,8 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   `world/mod.rs:848-852` note. Task 25: every named item resolved (`mails_items` dropped
   in migration history, `cash_shop_item` dead but inert — migrations left immutable,
   headers current, login limits already config); adjacent stale `db_character.rs` comments
-  flagged (`:331/:396/:665`). Details: §4 Phase 5.
+  (`:331/:396/:665`) fixed the same day — they now point at where the features live.
+  Details: §4 Phase 5.
 - **Task 20 closed (2026-12-26, remaining packet triage — no code change):** every named
   family verified against the ratchet baseline (67 typeless / 51 never-sent, unchanged —
   verdicts only): sent-and-closed (`SCCastingDelayed`, `SCBuffUpdated`, `SCCooldowns`,
@@ -371,8 +372,8 @@ channel-select premise stale (implemented + flow-tested); chat/name verdicts rec
 (used: `allowed_name_chars`, `blocked_texts`, `slash_commands.skill_id`; dropped:
 `slash_functions`, `chat_spam_rules`(+details), `replace_chat*`); all six task-24 mirrored
 bugs re-decided (five already fixed with recorded deviations; double-visibility
-keep-mirrored, why added to the code note); task 25's named items all resolved with
-adjacent stale comments flagged. Tasks 19/22/24/25 checked. **Task 20 closed**
+keep-mirrored, why added to the code note); task 25's named items all resolved with the adjacent stale comments fixed the
+same day. Tasks 19/22/24/25 checked. **Task 20 closed**
 (packet triage — every named family sent-and-closed, verdict-recorded, or won't-fix-
 documented; baseline unchanged, remainder attributed to task 7 + tasks 5/12/15/16/17/18).
 **Task 21 closed** (items data verdicts: per-table USED/DROPPED/vestigial recorded from

@@ -328,7 +328,8 @@ pub async fn load_character(
     Ok(Some((c, delete_time)))
 }
 
-/// `GameConnection.LoadAccount` (characters; houses are a later phase). Characters whose
+/// `GameConnection.LoadAccount` (characters; house rows load with NPC spawns —
+/// `housing/mod.rs:100` — not here). Characters whose
 /// deletion time has passed are finalised (`CheckForDeletedCharactersDeletion`) and left out;
 /// the packets it sends to the account's connection are returned.
 pub async fn load_account_characters(
@@ -393,7 +394,8 @@ pub async fn check_for_deleted_characters_deletion(
         .rows_affected();
         if res > 0 {
             // DeleteCharacterAssets(character, false): houses, then guild and family (social);
-            // mail returns are a later phase.
+            // mail returns are not a step of this flow — they are implemented in the mail
+            // subsystem (`economy/mail.rs`: `CanReturnMail`, sender and expiry returns).
             crate::systems::housing::delete_character_assets(server, character.id);
             crate::systems::social::session::delete_character_assets(server, character).await;
             if let Some(p) = packets {
@@ -662,7 +664,9 @@ pub async fn load_character_details(server: &GameServer, c: &mut Character) -> R
             .push((int(&r, "owner")? as u32, int(&r, "blocked_id")? as u32));
     }
 
-    // Quests (rows only: templates / evaluation / daily resets are a later phase)
+    // Quests (rows only: templates, evaluation and daily resets live in the quest systems —
+    // `quests/templates.rs`, `quests/acts.rs` `request_evaluation`, `quests/engine.rs`
+    // `ResetDailyQuests`)
     c.quests = CharacterQuests::default();
     for r in
         sqlx::query("SELECT CAST(id AS SIGNED) AS id, data FROM completed_quests WHERE `owner` = ?")
