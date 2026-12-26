@@ -114,7 +114,14 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   fixtures), attribute caps with native semantics + real-DB pin, pStat limits loaded
   (final-attribute application deliberately not invented; permanent-pStat feature open as
   recorded), `allow_to_equip_*` checked on both equip paths with real-data pins. Audit
-  line 173 is stale. Task 13 checked; next candidates: task 11 remainder, task 15
+  line 173 is stale. Task 13 checked.
+- **Phase 5 (2026-12-26, task 11 verified — 3 of 4 categories done):** `buff_breakers`
+  (loader + ~15 flow tests incl. real data), `aoe_diminishings` (loader + recorded
+  provisional policy; live verification phase 2), `buff_mount_skills` (vehicle-bar gate,
+  owner-run exercised). `buff_unit_modifiers` (17) stays open: loader mechanics recorded
+  (PORTING 470-478) but condition semantics (per-cast tag vs passive presence;
+  duplicate/value-0 rows; formula insertion point) need the RE oracle — inferred rules
+  would invent semantics. Task 11 stays open; next candidates: task 15
   `SCCraftFailedPacket`, task 18 verification.
 
 ## 3. Verify before you commit (run from `rust/`)
@@ -255,10 +262,20 @@ real-row integration fixtures), `unit_attribute_limits` applies with native sema
 would invent a rule; permanent-pStat feature open as recorded), `allow_to_equip_slaves/slots`
 checked on both equip paths (`ITEM_NOT_FOR_PET` 204; real-data pins). Audit line 173
 "hardcoded or uncapped" is stale. Task 13 checked off.
-**Next content candidates runnable on this machine:** task 11 CC/buff rules remainder
-(verify per-category coverage), task 15 `SCCraftFailedPacket` sender (the four craft-error
-verifications need the oracle; phase 2 resolves them live), task 18 premium-state
-verification ("appears done — unverified").
+**Task 11 verified (2026-12-26, no code change):** 3 of 4 categories done —
+`buff_breakers` (loader + ~15 flow tests incl. real data), `aoe_diminishings` (loader +
+provisional policy recorded as not-proven-retail-parity; live verification phase 2),
+`buff_mount_skills` (vehicle-bar gate, exercised by the 2026-11-01 owner run).
+`buff_unit_modifiers` (17) stays open, oracle-blocked: PORTING 470-478 records the loader
+mechanics + the owner_id 9-35 trap, but the condition semantics (per-cast tag checks vs
+passive presence; duplicate rows 360/63 + 361/64; value-0 attr-66 rows; damage-formula
+insertion point) have no native citation on this machine — implementing inferred rules
+would invent semantics (cf. the pStat decision). Audit line 168 stale for the three landed
+categories. Task 11 stays open.
+**Next content candidates runnable on this machine:** task 15 `SCCraftFailedPacket`
+sender (the four craft-error verifications need the oracle; phase 2 resolves them live),
+task 18 premium-state verification ("appears done — unverified"). Oracle-blocked
+remainders: task 11 `buff_unit_modifiers` semantics, tasks 14/17, P1 5/7/8/10.
 
 ## 5. Constraints and gotchas
 

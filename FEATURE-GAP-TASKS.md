@@ -117,7 +117,24 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
 
 ## P2 — shipped rules the server ignores
 
-- [ ] **11. CC/buff rules from data** (M): load `aoe_diminishings` (10),
+- [ ] **11. CC/buff rules from data** (M) — verified 2026-12-26: 3 of 4 categories done,
+  remainder oracle-blocked. `buff_breakers` (661) loads (`data/breakers.rs::load_buff_breakers`)
+  with ~15 flow tests incl. a real-data run (`buff_breaker_tests.rs`); `aoe_diminishings`
+  (10) loads (`data/plots.rs`) with the recorded provisional compatibility policy (PORTING
+  "AoE diminishing compatibility policy" — explicitly not proven retail parity;
+  `aoe_policy_*` + real-row tests; live verification phase 2); `buff_mount_skills` (64)
+  loads (`vehicles/data.rs`) and gates the vehicle bar (PORTING "Vehicle bar caster",
+  exercised by the 2026-11-01 owner run). Remaining `buff_unit_modifiers` (17): PORTING
+  "skills-combat#15 leftovers" records the loader mechanics (key through `owner_id`; never
+  treat owner_id 9-35 as buff ids), but the condition semantics need the RE oracle — tag
+  rows are per-cast checks (buff 362 "죽음의 먹구름" enhances the *next* skill and names the
+  tagged skill), the buff_id row (6280+6281 → MoveSpeed -800) and the three unconditional
+  7647 rows are passive presence; duplicate rows (360/tag 63, 361/tag 64 ×2) and value-0
+  rows (attr 66) are unadjudicated, and the damage-formula insertion point has no native
+  citation on this machine — implementing inferred rules would invent semantics (cf. the
+  pStat decision, PORTING 262-268). The audit's 168 line "No data-driven
+  CC-break/diminishing/mount-buff rules" is stale for the three landed categories.
+  Load `aoe_diminishings` (10),
   `buff_breakers` (661, client loader `LoadBuffBreakersRelation`), `buff_mount_skills`
   (64), `buff_unit_modifiers` (17) in `systems/skills/data.rs`; apply diminishing/break
   rules in the buff engine with tests per category.
