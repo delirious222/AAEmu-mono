@@ -146,9 +146,23 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   (`SCNpcInteraction*`, `SCWorldInteraction*`, `SCNpcFriendship*`, 0x07c–0x083) using
   `npc_interactions`/`npc_interaction_sets` (114/111). Oracle: proj-aa12u loaders
   `LoadAggroLinkDescs`, `LoadAiFileDescs`.
-- [ ] **13. Character limits from data** (S): `resurrection_waiting_times` (10) replaces
-  hardcoded respawn waits; enforce `unit_attribute_limits` (21) and
-  `character_p_stat_limits` (5); check `allow_to_equip_slots/slaves` against equip code.
+- [x] **13. Character limits from data** (S) — dispositioned 2026-12-26 (landed; no code
+  change): `resurrection_waiting_times` (10) already replaces the hard-coded respawn table
+  — 1-based death step + active-siege variant (`combat.rs`; PORTING "death penalty and
+  respawn wait", DEATH-1..3 recorded; `npcs.no_penalty` 88 rows kills the penalty;
+  integration fixtures use the real rows); `unit_attribute_limits` (21) loads with native
+  semantics and applies to character/NPC/vehicle arithmetic (`data/attribute_limits.rs`,
+  PORTING "Raw attribute bounds", real-DB pin
+  `attribute_limits_real_compact_db_pins_all_21_and_5_rows`); `character_p_stat_limits`
+  (5) loads separately — applying it to final attributes would invent a rule (the
+  permanent-pStat feature stays open as recorded, PORTING 262-268);
+  `allow_to_equip_slaves`/`allow_to_equip_slots` are checked on both equip paths
+  (`can_equip_item_on_slave`, refusal `ITEM_NOT_FOR_PET` 204; real-data pins in
+  `flow_tests` + `item_effects_tests`). The `CLIENT-DB-GAP-AUDIT.md` 173 line "hardcoded
+  or uncapped" is stale.
+  `resurrection_waiting_times` (10) replaces hardcoded respawn waits; enforce
+  `unit_attribute_limits` (21) and `character_p_stat_limits` (5); check
+  `allow_to_equip_slots/slaves` against equip code.
 - [ ] **14. Faction/family/expedition dead-packet cluster (~17)** (M): send the
   rename/immigrate/relation/owner/independence results, family title/name, sponsor —
   or prove from proj-aa12u that the 1.2 client never awaits them and delete the types.

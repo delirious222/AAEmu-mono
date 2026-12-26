@@ -109,6 +109,13 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   Audit line 169 is stale. Adjacent find: 79/607 GroupHunt + 306/896 MonsterHunt act rows
   carry missing components (task-9 class). Task 12 checked; next candidates: task 13
   character limits, task 11 remainder, task 15 senders.
+- **Phase 5 (2026-12-26, task 13 dispositioned — no code change):** character-limit data
+  is fully landed — data-driven respawn waits + siege variant (real-row integration
+  fixtures), attribute caps with native semantics + real-DB pin, pStat limits loaded
+  (final-attribute application deliberately not invented; permanent-pStat feature open as
+  recorded), `allow_to_equip_*` checked on both equip paths with real-data pins. Audit
+  line 173 is stale. Task 13 checked; next candidates: task 11 remainder, task 15
+  `SCCraftFailedPacket`, task 18 verification.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -241,11 +248,17 @@ its 8 unmapped-group detail rows are dead anyway — all 9 act rows lack compone
 Adjacent data find: 79/607 GroupHunt + 306/896 MonsterHunt act rows carry missing
 components (task-9-class corruption; the 622-quest live sample covers playability).
 `CLIENT-DB-GAP-AUDIT.md` 169 "not data-driven" is stale. Task 12 checked off.
-**Next content candidates runnable on this machine:** task 13 character limits (S —
-`resurrection_waiting_times`/`unit_attribute_limits`/`character_p_stat_limits`/
-`allow_to_equip_slots` vs equip code), task 11 CC/buff rules remainder (verify per
-category), task 15 economy-feedback senders (the four craft-error verifications need the
-oracle; phase 2 resolves them live).
+**Task 13 dispositioned (2026-12-26, no code change):** all four items landed —
+`resurrection_waiting_times` drives the respawn wait + siege variant (DEATH-1..3 recorded,
+real-row integration fixtures), `unit_attribute_limits` applies with native semantics
+(real-DB pin), `character_p_stat_limits` loads separately (final-attribute application
+would invent a rule; permanent-pStat feature open as recorded), `allow_to_equip_slaves/slots`
+checked on both equip paths (`ITEM_NOT_FOR_PET` 204; real-data pins). Audit line 173
+"hardcoded or uncapped" is stale. Task 13 checked off.
+**Next content candidates runnable on this machine:** task 11 CC/buff rules remainder
+(verify per-category coverage), task 15 `SCCraftFailedPacket` sender (the four craft-error
+verifications need the oracle; phase 2 resolves them live), task 18 premium-state
+verification ("appears done — unverified").
 
 ## 5. Constraints and gotchas
 
