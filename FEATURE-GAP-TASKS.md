@@ -140,8 +140,21 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   `SCItemDetailUpdated`, `SCItemAcquisition`, `SCItemTaskNotify`, `SCCraftItemUnlock`,
   `SCMateEquipmentExpired`, `SCMineAmount`, mail live updates
   (`SCMailReceiverOpened`/`SCMailRemoved`), `SCUnitLootingState`.
-- [ ] **16. Housing live updates** (S–M): send `SCHouseBuildPayChanged`, `SCHouseFarm`,
-  `SCHouseOwnerNameChanged`; enforce `housing_deco_limits` (12).
+- [x] **16. Housing live updates** (S–M) — dispositioned 2026-12-26 (mirror-decided;
+  enforcement verified): the senders are never-send per the RE oracle (`PORTING.md` packet
+  table: `SCHouseBuildPayChanged` 0xbf and `SCHouseOwnerNameChanged` 0xcb have no 1.2
+  trigger — the `CSChangeHousePay` C→S opcode does not exist in 1.2, and 1.2 has no
+  in-world house rename; `SCHouseFarm` 0xc3 is capture-blocked with farm bookkeeping
+  unimplemented, `research/housing.md` WP-F1); the types + byte-exact tests stay
+  defined-only. Deco limits are enforced from data already (`housings`
+  `deco_limit`/`absolute_deco_limit` hard cap + `housing_deco_limit_elems` group caps,
+  `ops.rs` mirrors the client `CanDecorateHouse`; real data consistent — 99/99
+  `housing_deco_limit_id` resolve to `housing_deco_limit_elems` ids; `access_tests` pins
+  both error paths). The `CLIENT-DB-GAP-AUDIT.md` 181 line "Deco limits not enforced from
+  data" conflated the unused name-only `housing_deco_limits` table (12 id+name rows, zero
+  consumers) with the enforced limits data.
+  Send `SCHouseBuildPayChanged`, `SCHouseFarm`, `SCHouseOwnerNameChanged`; enforce
+  `housing_deco_limits` (12).
 - [ ] **17. Racing / time trials** (L): implement from 1.2 data (`race_tracks` 2,
   `race_track_shapes` 14) + typeless `SCRaceCond/Racing/RacingResult` (0x1f6–0x1f8).
   No 10.x oracle (feature removed there) — proj-aa12u is the only reference

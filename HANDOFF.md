@@ -92,6 +92,13 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   loaded uses; score branch newly pinned by a test); the contexts and quests are
   dispositioned in `Docs/wiki/Quest-Audit.md`. The 622-quest live sample defers to phase 2.
   Details: §4 Phase 5.
+- **Phase 5 (2026-12-26, task 16 dispositioned — no code change):** housing live-update
+  senders mirror-decided never-send (`PORTING.md:9000-9002`: no 1.2 trigger /
+  capture-blocked, farm bookkeeping unimplemented); deco-limit enforcement already wired
+  and real-data consistent (99/99 `housing_deco_limit_id` resolve; `access_tests` pins both
+  error paths); the audit's "not enforced from data" line conflated the unused name-only
+  `housing_deco_limits` table with the enforced limits data. Task 16 checked off; next
+  candidates: task 12 aggro-links data, task 15 economy-feedback senders.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -203,11 +210,19 @@ dispositions of the 10 blocked contexts and the 43 missing-act-target quests —
 `Docs/wiki/Quest-Audit.md` §"Phase 5 dispositions (2026-12-26)". Workspace gate after the
 test addition: 6061 passed / 0 failed / 382 ignored.
 **Remaining in task 9:** the 622-quest live sample (phase-2 session, with the bot farm).
-**Next content candidates runnable on this machine:** task 16 housing live updates (S–M —
-packet types exist in `housing/packets.rs`, senders + `housing_deco_limits` open), task 12
-aggro-links data portion (`npc_aggro_links`/`aggro_links`/`ai_files` unloaded; the typeless
-interaction packets need the oracle), task 15 economy-feedback senders (the four craft-error
-verifications need the oracle; phase 2 resolves them live).
+**Task 16 dispositioned (2026-12-26, no code change):** the housing senders are
+mirror-decided never-send (`PORTING.md:9000-9002` — `SCHouseBuildPayChanged` /
+`SCHouseOwnerNameChanged` have no 1.2 trigger, `SCHouseFarm` is capture-blocked with farm
+bookkeeping unimplemented); deco-limit enforcement already exists (`housings`
+`deco_limit`/`absolute_deco_limit` + `housing_deco_limit_elems`, `ops.rs` mirrors the
+client `CanDecorateHouse`) and is real-data consistent (99/99 `housing_deco_limit_id`
+resolve; `access_tests` pins both error paths); the `CLIENT-DB-GAP-AUDIT.md` 181 line
+conflated the unused name-only `housing_deco_limits` table with the enforced data. Task 16
+checked off.
+**Next content candidates runnable on this machine:** task 12 aggro-links data portion
+(`npc_aggro_links`/`aggro_links`/`ai_files` unloaded; the typeless interaction packets
+need the oracle), task 15 economy-feedback senders (the four craft-error verifications need
+the oracle; phase 2 resolves them live).
 
 ## 5. Constraints and gotchas
 
