@@ -1,0 +1,124 @@
+# HANDOFF.md — State of the repo and goals for the next coder
+
+> **Date:** 2026-12-26. Living document — update §2 (current state) as work lands, then commit.
+> Audience: AI coding agents and humans picking this repo up cold. Conventions live in
+> [`AGENTS.md`](AGENTS.md); this file is the *where-we-are and what-to-do-next* layer on top.
+
+## 1. Read in this order
+
+| # | Doc | What you get |
+|---|---|---|
+| 1 | [`AGENTS.md`](AGENTS.md) | Repo conventions: packet map, crate layout, domain model, task routing, build/test rules |
+| 2 | [`FEATURE-GAP-TASKS.md`](FEATURE-GAP-TASKS.md) | The prioritized server backlog (P0–P3) with per-task acceptance oracles |
+| 3 | [`playerbots/docs/BOT-INTELLIGENCE-AUDIT.md`](playerbots/docs/BOT-INTELLIGENCE-AUDIT.md) | Bot decision-layer roadmap; P0–P6 all implemented 2026-12-22/23; §9 "what not to do" is binding |
+| 4 | [`REVERSING.md`](REVERSING.md) | Where the 10.x reference binaries, decompiles and RE notes live (porting oracle material) |
+| 5 | [`rust/LIVE-TESTING.md`](rust/LIVE-TESTING.md) | Private MySQL, live servers, headless test client, C#-vs-Rust parity method |
+| 6 | [`Docs/wiki/Home.md`](Docs/wiki/Home.md) | User-facing wiki (published to GitHub Wiki by `.github/workflows/wiki-sync.yml`, **develop branch only**) |
+
+Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
+`rust/crates/aaemu-physics/README.md` (+`oracle/README.md`, `tests/golden-12/README.md`),
+`rust/crates/aaemu-login/README.md`, `playerbots/{README,docs/DESIGN,docs/OPERATING,docs/ISSUES,docs/DATA-FORMATS}.md`.
+
+## 2. Current state (2026-12-26)
+
+- **Branch/remote:** local `main`, 14 commits ahead of `origin/main`
+  (`origin` = `https://github.com/delirious222/AAEmu-mono`, the personal mirror and push target on
+  this machine; also configured: `bots`, `stsiakal` — do not push to those without asking).
+  Note: `AGENTS.md` §"Git remotes" describes an *upstream* setup (`aaemu12`, lane worktrees at
+  `D:/aaemu-wt`) that does not exist on this machine; trust `git remote -v`.
+- **CI on `origin/main` is red** since 2026-12-13 (rustfmt, clippy `-D warnings`, build & test).
+  Root causes all fixed in unpushed commit `173fde416` (36 files): rustfmt reflow of 12 `sc_packet!`
+  files, 38 `needless_range_loop` fixes (aaemu-physics + aaemu-game), 2 config-guard tests aligned
+  with the tuned shipped configs (`00fb2e540`, `0fe853e14`), FEATURE-GAP task-4 checkbox.
+  Verified locally: `cargo fmt --all --check` clean, `cargo clippy --workspace --all-targets
+  --locked -- -D warnings` clean, `cargo test --workspace --locked` → **6060 passed / 0 failed /
+  382 ignored** (the 382 ignored need a live stack; see `rust/LIVE-TESTING.md`).
+- **⚠️ Push blocker:** unpushed commit `98de3725c` contains `Ministral-3.Q4_K_S.gguf` (2.05 GB).
+  GitHub rejects blobs >100 MB, so **no push of these 14 commits will succeed** until history is
+  rewritten: `git filter-repo --invert-paths --path Ministral-3.Q4_K_S.gguf --force` (file stays on
+  disk; `.gitignore` already excludes it). The range includes merge commit `9017e96f9` — verify the
+  rewritten graph before pushing. Side effect: `.git` shrinks from ~2.1 GB.
+- **Config hygiene:** tuning was committed into shipped `app/Configurations/*.json` twice, each time
+  breaking guard tests that were then realigned. Machine-specific values belong in gitignored
+  `Config.Local.json` (see `Docs/wiki/Documentation-Maintenance.md`) — prefer that for future tuning.
+- **Doc cleanup (2026-12-26):** deleted `rust/CLIENT-FEATURE-GAPS.md` (stale 2026-10-13 audit,
+  explicitly superseded by `rust/CLIENT-DB-GAP-AUDIT.md`) and `Docs/wiki/Tutorial.md` (orphan stub,
+  linked from nothing); references in `.gitignore`, `REVERSING.md` and `FEATURE-GAP-TASKS.md`
+  updated accordingly.
+
+## 3. Verify before you commit (run from `rust/`)
+
+```powershell
+cargo fmt --all --check                                  # CI rustfmt is strict
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked                          # expect 6060 pass / 0 fail
+cargo test -p aaemu-physics                              # golden/DLL-oracle tests: bit-exactness
+```
+
+- Toolchain: stable (CI and local must agree — CI runs on `ubuntu-latest` with stable rustfmt/clippy;
+  formatting drift between rustfmt versions caused the Dec 13 red).
+- Packet coverage ratchet: `rust/tools/opcode_coverage/sc_usage.py` feeds the `sc-ratchet` CI job;
+  every new `sc_*` send site must be registered there (needs Python — not installed on this machine
+  as of 2026-12-26).
+- Playerbots: `cargo test -p playerbots --lib` from `playerbots/` (1830 pass at P6).
+
+## 4. Goals, in priority order
+
+### Phase 0 — Unblock the push (do first)
+1. Rewrite history to drop `Ministral-3.Q4_K_S.gguf` (command in §2), verify `git log`/graph intact.
+2. Push `main`; watch `rust.yml` go green (fmt/clippy/test/coverage/`sc-ratchet` all addressed by
+   `173fde416`).
+3. Optional: move the tuned values from shipped `app/Configurations/*.json` into `Config.Local.json`
+   and restore guard-test expectations.
+
+### Phase 1 — Server feature P0s (from `FEATURE-GAP-TASKS.md`; all "block new content")
+1. **Achievements** (task 1): replace the 10 stub producers with real event-driven data
+   (kills/collections/exploration counters). Biggest player-visible gap.
+2. **Ranking requests** (task 2): wire the 39 silent `sc_*` ranking request handlers to real
+   computation + response packets.
+3. **Schedule system** (task 3): implement the 7 stub `sc_schedule` handlers + the daily/weekly
+   reset job that content hangs off.
+   (Task 4, the packet-coverage ratchet, already landed.)
+   Each task's "done" = handlers send real data and the ratchet covers them.
+
+### Phase 2 — Bot live verification (owed per audit §10 / Step 6)
+1. Restart the bot farm; confirm the 10-minute `BotMetrics` log, the `[central] enabled = true`
+   flip and the potion asks behave (P6 items never live-verified).
+2. Run the A/B harness (`metrics::compare`, ≥15 min per cohort): Central planner vs local scoring;
+   only keep the default flip if deaths/hour ↓ and quests/hour ↑.
+3. Adopt the audit §6 metric table as standing output (deaths/hr, quests/hr, goal switches/hr,
+   score calibration).
+
+### Phase 3 — CI upgrades (small, high leverage)
+- Windows build job in `rust.yml` (currently ubuntu-only; dev happens on win32).
+- Pin the toolchain (`rust-toolchain.toml`) or add a CI step printing fmt/clippy versions, so
+  local/CI drift like Dec 13 cannot recur.
+- Coverage ratchet on the existing coverage job (same spirit as `sc-ratchet`).
+- Optional: `cargo deny` once the dependency count justifies it.
+
+### Phase 4 — Code health (targeted, never drive-by)
+- **Unwrap policy audit** in `aaemu-game`: ~3 145 non-test `.unwrap()`s; prioritize network-input
+  and DB-row paths (policy: never panic on those). Hotspot files first, one file at a time.
+- **TODO/FIXME burndown:** 166 in `rust/`; hotspots `ai/collision/move_verify.rs`,
+  `economy/craft.rs`. Triage: fix, or delete stale ones.
+- Clean the pre-existing `playerbots` clippy manifest warnings so `-D warnings` can be enforced there.
+
+### Phase 5 — Content P1 (pick by server goals; suggested order)
+Group dungeons (5-person instances) → trade runs → guild hall construction → battle pets →
+airships → siege → cash shop. Details and oracles in `FEATURE-GAP-TASKS.md` P1/P2.
+
+## 5. Constraints and gotchas
+
+- **Never** `.unwrap()`/panic on client-supplied packets or DB rows; match existing error handling.
+- `cargo fmt --all` before committing; CI fails on any drift. Clippy runs `-D warnings`.
+- `aaemu-physics` is a bit-exact CryPhysics port with golden/DLL-oracle tests — behavior changes
+  need oracle re-runs, not just unit tests.
+- Config guard tests are coupled to shipped `app/Configurations/*.json`; change both together or
+  move values to `Config.Local.json`.
+- The wiki (`Docs/wiki/`) publishes to GitHub Wiki only on pushes to **develop**; `_Footer.md` and
+  the Home.md link graph are load-bearing — don't delete wiki pages without checking `Home.md` links.
+- Playerbots: do **not** upgrade the LLM director (Ministral is chat-only by design, audit §9);
+  do not enable/disable `[central]` without A/B measurement; do not change `data/rotations/*.json`
+  without a live test.
+- `Ministral-3.Q4_K_S.gguf` (repo root) is gitignored going forward — never re-add it or any
+  >100 MB file to history.

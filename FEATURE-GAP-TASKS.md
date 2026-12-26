@@ -159,8 +159,8 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   (document why) or fix with a regression test; list lives in
   `PORTING.md` "C# bugs noticed".
 - [ ] **25. Schema and doc hygiene** (S): drop or use dead MySQL tables `cash_shop_item`
-  and `mails_items` (`SQL/updates/…` + base files); mark `CLIENT-FEATURE-GAPS.md`
-  superseded by the Oct 14 audit; refresh stale headers
+  and `mails_items` (`SQL/updates/…` + base files); `CLIENT-FEATURE-GAPS.md` was
+  deleted 2026-12-26 (superseded by `CLIENT-DB-GAP-AUDIT.md`); refresh stale headers
   (`achievement-hook-audit.txt` "untracked WIP", `db_character.rs:602` "later phase"
   comment once task 1 lands); login limits (`MAX_CHARACTERS_PER_ACCOUNT = 6` etc.)
   become config.

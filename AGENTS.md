@@ -2,6 +2,8 @@
 
 Guidance for coding agents working in this repository.
 
+Current state, open goals and known blockers: [`HANDOFF.md`](HANDOFF.md) — read it first.
+
 ## Git remotes: the main repository is `AAEmu/AAEmu-1.2-Rust`
 
 - **Main repository:** [`AAEmu/AAEmu-1.2-Rust`](https://github.com/AAEmu/AAEmu-1.2-Rust), remote

@@ -107,7 +107,7 @@ client folders — they stay read-only; outputs go to `D:\aa-re\`.
 | `rust/docs/client/LUA-DRIVER.md` | Running Lua inside the 1.2 client (addresses, design, usage) |
 | `rust/LIVE-TESTING.md` | Private MySQL, live servers, headless test client, C#-vs-Rust parity method |
 | `rust/PORT-AUDIT.md` (+ `rust/tools/port_audit/`) | Every former C# file mapped to its Rust counterpart |
-| `rust/CLIENT-DB-GAP-AUDIT.md` | Server vs. 1.2 client + databases gap audit (packets, unused tables, hardcoded values, quests, Ghidra unpack evidence); supersedes `rust/CLIENT-FEATURE-GAPS.md` |
+| `rust/CLIENT-DB-GAP-AUDIT.md` | Server vs. 1.2 client + databases gap audit (packets, unused tables, hardcoded values, quests, Ghidra unpack evidence); replaces the former `CLIENT-FEATURE-GAPS.md` (deleted 2026-12-26) |
 | `FEATURE-GAP-TASKS.md` | The prioritized task list (P0–P3) implementing those gaps, with per-task oracles |
 
 ### On disk (`D:\aa-re\`, plus the 10.x folder)
