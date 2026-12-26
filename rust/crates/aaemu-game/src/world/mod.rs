@@ -848,7 +848,8 @@ impl WorldInstance {
     /// `WorldManager.RemoveVisibleObject(obj)` (children follow). Note (C#): the object's own
     /// region is notified twice — once directly and once as part of `GetNeighbors()`, which
     /// includes the region itself — so players in the same sector receive the removal packets
-    /// twice. Mirrored.
+    /// twice. Mirrored: a removal for an id the client no longer tracks is a no-op there, so
+    /// the duplicate is player-invisible and exact wire fidelity to the C# is kept.
     pub fn remove_visible_object(&self, obj: impl Into<WorldObject>) {
         let obj = obj.into();
         let mut grid = self.grid.lock().expect("grid poisoned");

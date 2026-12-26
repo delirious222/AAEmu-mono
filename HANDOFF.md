@@ -146,7 +146,21 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   is permanent, and the real payment loads from `aaemu_game.accounts` (PORTING 1471 done;
   premium tables loaded + applied, pinned at `accounts.rs:424`). AA wallet decision recorded
   (PORTING 598-601); point-change packets gated off via fset bits (tested). Task 18 checked —
-  **Phase 5 is complete**; the only remaining item is the owner push decision.
+  **Phase 5 is complete**; the owner push decision landed the same day (see above).
+- **P3 S-batch dispositioned (2026-12-26, tasks 19/22/24/25 — one code-comment edit):**
+  moulds + demo mode confirmed data-empty (tables exist, 0 rows) → won't-fix; the GM/debug
+  dump family classified won't-fix; the indun channel-select premise is stale (implemented
+  + flow-tested, `flow_tests.rs:1250+`). Chat/name verdicts: `allowed_name_chars` /
+  `blocked_texts` used (loaders landed, whitelist config-gated), `slash_commands.skill_id`
+  used (craft-learning gate), `slash_functions` / `chat_spam_rules`(+details) /
+  `replace_chat*` dropped (zero server refs; the server runs its own rate limiter,
+  `connection.rs:327`). Task 24: five of the six mirrored bugs were already re-decided/
+  fixed (trade split + both-side preflight, loot dice, stacked rows, auction `end_time`,
+  mail count); double-visibility is keep-mirrored with the rationale added to the
+  `world/mod.rs:848-852` note. Task 25: every named item resolved (`mails_items` dropped
+  in migration history, `cash_shop_item` dead but inert — migrations left immutable,
+  headers current, login limits already config); adjacent stale `db_character.rs` comments
+  flagged (`:331/:396/:665`). Details: §4 Phase 5.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -320,10 +334,19 @@ hard-coded `SCUpdatePremiumPoint(1,1,1)`); premium.rs loads + applies `premium_g
 (PORTING 598-601 — AA prices gone, `CSICSBuyAAPointPacket` unhandled); the cited
 `cash_shop.rs:944` TODO is stale. `SCPremiumPointChanged`/`SCICSExchangeRatio` wire-locked,
 no send sites = the gate-off branch via fset bits (Kr12 test). Task 18 checked.
+**P3 S-batch dispositioned (2026-12-26, tasks 19/22/24/25 — one code-comment edit):** the
+verify-before-building set confirmed moulds/demo data-empty (won't-fix) and the indun
+channel-select premise stale (implemented + flow-tested); chat/name verdicts recorded
+(used: `allowed_name_chars`, `blocked_texts`, `slash_commands.skill_id`; dropped:
+`slash_functions`, `chat_spam_rules`(+details), `replace_chat*`); all six task-24 mirrored
+bugs re-decided (five already fixed with recorded deviations; double-visibility
+keep-mirrored, why added to the code note); task 25's named items all resolved with
+adjacent stale comments flagged. Tasks 19/22/24/25 checked.
 **Phase 5 is complete.** Every in-scope P1/P2 backlog item is dispositioned (done,
-annotated-open tasks 9/11, or oracle-blocked); the P3 long tail (tasks 19-25) stays
-unassigned for a future phase. The owner's push decision landed the same day (local-only strip
-+ force push — §2 / §4 Phase 0); the CI watch + bundle cleanup remain. Oracle-blocked
+annotated-open tasks 9/11, or oracle-blocked); of the P3 long tail, the S-batch
+(19/22/24/25) is dispositioned — tasks 20/21/23 stay for a future phase. The owner's push
+decision landed the same day (local-only strip + force push — §2 / §4 Phase 0) and CI is
+verified green (§2); the bundle cleanup remains. Oracle-blocked
 remainders: task 11
 `buff_unit_modifiers` semantics, task 15 craft-error pairs (craft.rs:462/677/686), tasks
 14/17, P1 5/6/7/8/10 (task 6 is the RE enabler for all of them). Phase 2: 622-quest live

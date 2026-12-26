@@ -251,11 +251,17 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
 
 ## P3 — long tail and hygiene
 
-- [ ] **19. Verify-before-building set** (S each): moulds (`SCMould*` packets exist in the
-  client — `OnMouldTaken` — but `moulds*` tables are empty in 1.2 data; build only if
-  authored content exists elsewhere), demo mode (tables empty — likely classify
-  won't-fix), `SCGmDump*`/`SCDump*`/`SCAiDebug` (GM/debug; classify), indun
-  channel-select + client-driven-indun packet flows (data already loaded, unused).
+- [x] **19. Verify-before-building set** (S each) — dispositioned 2026-12-26 (verified;
+  no code change): moulds confirmed data-empty (`moulds`/`mould_packs`/`mould_pack_items`
+  exist with 0 rows in compact.sqlite3; no authored content elsewhere) → won't-fix
+  (`SCMouldList/Asked` 0x1ee/0x1ef stay typed-only); demo mode confirmed data-empty (all
+  seven `demo*` tables 0 rows) → won't-fix (`SCShowDemoModeUi` 0x1b8 typed-only);
+  `SCGmDump*` 0x19a–0x19e / `SCDumpCombatStat` 0x08a / `SCDumpCombatInfo` 0x1ad /
+  `SCAiDebug` 0x1c3 classified won't-fix (GM/debug diagnostics, no player-facing parity);
+  indun premise stale — channel-select + client-driven flows implemented and flow-tested
+  (`CSSelectSysInstanceChannelPacket` 0x13d → `SCLoadInstance` + the SC 0x207 channel
+  dialog, queued-while-loading included, `flow_tests.rs:1250+`; `indun_zones` 20 /
+  `indun_rooms` 13 / `indun_actions` 104 / `indun_events` 70 rows loaded).
 - [ ] **20. Remaining packet triage** (M, can split): UCC/emblem family
   (`SCEmblemUploaded/Downloaded`, `SCUcc*`, `SCDoodadUcc*`), gimmick joints
   (`SCGimmickResetJoints/Grasped`), movement/combat (`SCUnitMovements` — writer exists,
@@ -271,20 +277,57 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   `item_open_papers`, `item_cap_scale_forbids`, `tagged_items`, `craft_packs`,
   `merchant_packs`, mate/slave equip-pack tables, `physical_enchant_abilities` —
   several may be client-UI mirrors; proj-aa12u loader names settle which are rules.
-- [ ] **22. Chat/name data** (S): use or drop `allowed_name_chars`, `blocked_texts`,
+- [x] **22. Chat/name data** (S) — dispositioned 2026-12-26 (use/drop verdicts recorded;
+  no code change): USED — `allowed_name_chars` (2352 rows; loader with a missing-table guard
+  at `character_templates.rs:431`, whitelist opt-in via `characternameuseallowedchars`,
+  `config.rs:126` — the stock client enforces the table itself) and `blocked_texts` (24 rows;
+  `load_blocked_names` `:453`, `check_name` rows, independent of the name regex); PARTLY
+  USED — `slash_commands` (171 rows): the `skill_id` column gates craft learning
+  (`craft_learning.rs:48`), the command/function text is client-side UI; DROPPED —
+  `slash_functions` (47), `chat_spam_rules` (1) + `chat_spam_rule_details` (30),
+  `replace_chats` (17) / `replace_chat_keys` (42) / `replace_chat_texts` (67): zero server
+  references — the server runs its own spam rate limiter (`connection.rs:327`
+  `chat_spam_last` per-channel timestamps) and text replacement is client-side.
+  Original ask: use or drop `allowed_name_chars`, `blocked_texts`,
   `chat_spam_rules`(+details), `replace_chat*`, `slash_commands/functions`.
 - [ ] **23. Client-file/physics remainder** (M–L): terrain surface types (`cover.ctc`,
   today surface-id = −1), visareas/indoor geometry, terrain holes, wheeled-vehicle
   physics; reconcile `ZONE-PHYSICS-USAGE.md` §2.7/geodata gaps with current code
   (brush/vegetation loading already landed — the doc is stale).
-- [ ] **24. Mirrored-bug re-decisions** (S each): trade completes one-sided/whole-stack,
-  loot dice lowest-roll, stacked-item DB-row duplication, auction ExpireDate sort,
-  mail count always 0 at select, double visibility packets. Each: keep mirrored
-  (document why) or fix with a regression test; list lives in
+- [x] **24. Mirrored-bug re-decisions** (S each) — dispositioned 2026-12-26 (all six
+  re-decided; one code-comment edit): FIXED with the C# deviation recorded — trade
+  one-sided/whole-stack (the offered amount moves and larger stacks split, `trade.rs:56/639/
+  1266-1267` "(the C# moved the whole item)"; both directions preflighted before anything
+  is applied so a trade can never leave one side paid with nothing back, `trade.rs:1081-
+  1095`; amount-based tests in `trade_tests.rs`), loot dice (highest roll wins — PORTING
+  5749-5758, the client presents the roll as an item bid: ui_texts 4305/4318/2412 +
+  `loot_dice.alb` bytecode), stacked-item DB-row duplication (PORTING 5762-5768
+  merge-release, mirroring the fork's C# `47a3a9e77`, + 5776-5779 load-row removal,
+  upstream #1189), auction ExpireDate sort (PORTING 4701-4704, 2026-10-19: `end_time` not
+  `PostDate`), mail count (PORTING 2607-2609: `mail::count_unread_mail_for` at enter world,
+  2026-11-08); KEEP-MIRRORED with the why documented — double visibility packets
+  (`world/mod.rs:848-852` note extended: a removal for an id the client no longer tracks is
+  a client-side no-op, so the duplicate is player-invisible and wire fidelity is kept;
+  siblings documented in the same family: gimmick double-remove `world/mod.rs:657`, child
+  flow "as in C#" `world/mod.rs:779-780`). Original ask: trade completes one-sided/
+  whole-stack, loot dice lowest-roll, stacked-item DB-row duplication, auction ExpireDate
+  sort, mail count always 0 at select, double visibility packets; list lives in
   `PORTING.md` "C# bugs noticed".
-- [ ] **25. Schema and doc hygiene** (S): drop or use dead MySQL tables `cash_shop_item`
-  and `mails_items` (`SQL/updates/…` + base files); `CLIENT-FEATURE-GAPS.md` was
-  deleted 2026-12-26 (superseded by `CLIENT-DB-GAP-AUDIT.md`); refresh stale headers
-  (`achievement-hook-audit.txt` "untracked WIP", `db_character.rs:602` "later phase"
-  comment once task 1 lands); login limits (`MAX_CHARACTERS_PER_ACCOUNT = 6` etc.)
-  become config.
+- [x] **25. Schema and doc hygiene** (S) — dispositioned 2026-12-26 (verified; no code
+  change): `mails_items` is already resolved in migration history (created 2020-04-30,
+  dropped by `SQL/updates/2020-05-10_aaemu_game_mails.sql:20`); `cash_shop_item` is dead
+  (zero production references — superseded by the `ics_*` cash-shop tables; only the
+  2019-05-07 migration creates it, never dropped) and is left as-is — migrations are
+  immutable history, the table is inert, and the verdict is recorded here rather than
+  rewriting SQL; `CLIENT-FEATURE-GAPS.md` deleted 2026-12-26 (HANDOFF §2); the
+  `achievement-hook-audit.txt` header is current (producers tracked under `systems/social/`,
+  WIRED producers live — no "untracked WIP" text remains); `db_character.rs:602` is portal
+  SQL now, the "later phase" comment is gone; login limits are already config
+  (`character_slots.rs` `DEFAULT_MAX_CHARACTERS_PER_ACCOUNT` feeds
+  `Login:MaxCharactersPerAccount` + `Characters:MaxPerAccount`; purchased slots add via
+  `accounts.extra_character_slots`). Adjacent stale comments flagged for a later pass:
+  `db_character.rs:396` "mail returns are a later phase" (mail_return landed:
+  `mail.rs`/`mail_character.rs`/`bridges.rs`), `:665` quest evaluation "later phase"
+  (`quest_map.rs` live), `:331` houses (deletion wired at `:397`). Original ask: drop or
+  use dead MySQL tables `cash_shop_item` and `mails_items` (`SQL/updates/…` + base files);
+  refresh stale headers; login limits become config.
