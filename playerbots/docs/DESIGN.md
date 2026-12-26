@@ -1355,11 +1355,11 @@ A bot rides a mount on long trips and glides down cliffs. The pieces:
 
 | Piece | Where | What |
 | --- | --- | --- |
-| [`plan`](../crates/playerbots/src/bot/mount/plan.rs) | pure | `Facts` -> at most two `Act`s: summon / board / leave / dismiss the mate, equip / deploy the glider, and the ledge rule. Every wait has a deadline and a refusal back-off. |
+| [`plan`](../crates/playerbots/src/bot/mount/plan.rs) | pure | `Facts` -> at most two `Act`s: summon / board / leave / dismiss the mate, equip / deploy the glider, the ledge rule and the vendor buy (`buy_step`, `pick_vendor`). Every wait has a deadline and a refusal back-off. |
 | `duty` | `bot/mount/mod.rs` | The glue the brain calls every tick: reads the bag, the equipment and (with a worn glider) the terrain ahead, applies the acts, keeps the motion speeds and the movement object in sync. |
 | `Mem` | `bot/travel/mod.rs` (`Inner::mount`) | One per bot behind the travel pointer, so `size_of::<Bot>()` does not grow. The phase, the mate (`tl` / object id / position), the glider and the clocks. |
 | Motion | `bot/motion.rs` | `set_speeds` (mount pace), `set_move_obj` (movement packets name the mate while riding) and the glide (`TripMode::Glide`): a fixed heading, a descent, a landing and a navmesh replan. |
-| `Mounts` | `aa-world` `travel/mount.rs` | The server data: rideable `item_summon_mates` items (a driver seat in `model_bindings`), glider items (`item_backpacks.backpack_type_id = 2` with a use skill) and the lowest-id defaults. |
+| `Mounts` | `aa-world` `travel/mount.rs` | The server data: rideable `item_summon_mates` items (a driver seat in `model_bindings`), glider items (`item_backpacks.backpack_type_id = 2` with a use skill), the lowest-id defaults and the vendors that sell a rideable mount item (`vendor_mounts`). |
 
 **Server facts.** A mount is the summon item's `SpawnPet` skill (special effect type 24;
 `item_summon_mates` names the mate NPC), `CSMountMatePacket` 0x0a7 with the driver point, and
@@ -1372,8 +1372,18 @@ client physics, so the bot integrates it and sends the glide stance (4, `skills/
 its updates. The 1.2 client's exact mount speed and glider descent are not captured: `[mounts]
 speed`, `glide_speed` and `glide_descent` are operator settings, defaults conservative.
 
+**Buying the item.** GM commands are banned, so a mount item comes from the bag or from a
+merchant. With `[mounts] buy_from_vendor`, a bot that stands with an empty bag walks to the
+closest merchant that sells a rideable summon item it may use and afford (`CSBuyItemsPacket`,
+silent: the item task in the bag is the success; the 1.2 data's only vendor-sold rideable mount
+is the free Storm Dash, item 14878, at the honor merchant NPCs), and rides it on its next long
+trip. The brain lets an idle goal (rest, wander) go and starts no other goal while the walk runs;
+a fight or a busy state pauses the buy and freezes its clocks; a give-up backs it off for ten
+minutes.
+
 **Tests.** The plan (summon threshold, combat/stop/blocked dismounts, refusals and timeouts, the
-far-mate dismissal, the idle despawn, the ledge rule, the glider grant) and the motion (glide
+far-mate dismissal, the idle despawn, the ledge rule, the glider grant, the vendor buy: pick,
+walk, buy, landing, pause and timeouts) and the motion (glide
 descent, landing, stance packet, speed change, mate object id) are unit-tested in
 `bot/mount/tests.rs`; the packets have byte-exact tests in `crates/proto/tests/` (mount, unmount
 and remove builders; the `SCMateSpawned` reader); `travel_real_data.rs` checks the 1.2 defaults

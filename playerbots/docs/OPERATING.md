@@ -839,8 +839,18 @@ and summoned again on the next long trip.
 
 Every request has a deadline: a summon without `SCMateSpawned`, a mount without
 `SCUnitAttached`, a refused skill (`SCSkillStarted.result != 0`) or an `SCErrorMsg` during the
-request backs every mount attempt off for two minutes; no item without GM rights backs it off for
-half an hour. A bot never loops on a refusal.
+request backs every mount attempt off for two minutes; a bot without a mount item in its bag
+buys one from a merchant (see **Buying the item** below) and backs off for half an hour when it
+cannot get one. A bot never loops on a refusal.
+
+**Buying the item.** With `buy_from_vendor`, a bot whose bag holds no mount summon item walks to
+the nearest merchant NPC that sells a rideable summon item it may use and afford and buys it with
+`CSBuyItemsPacket` (the vendor catalog comes from `merchants` / `merchant_goods`; the grade a buy
+entry carries follows the server's stock normalisation). The purchase is silent — a refused buy
+shows as nothing — so the bot waits ten seconds for the item task and backs a failed buy off for
+ten minutes. The 1.2 data has exactly one vendor-sold rideable mount: the free Storm Dash
+(item 14878) at the honor merchant NPCs. While the walk runs the brain lets an idle goal go and
+starts no other goal; a fight or a busy state pauses the buy.
 
 **The glider.** A glider is a back-slot item (`item_backpacks.backpack_type_id = 2`) whose use
 skill the client starts with the item as caster; the server checks the back slot and the item's
@@ -861,20 +871,21 @@ stance (4) in its movement updates and plans its navmesh route again from where 
 | `enabled` | `true` | Master switch of mounts and gliders. |
 | `mounts` | `true` | Bots summon and ride mounts. |
 | `gliders` | `true` | Bots equip a glider and glide down a ledge. |
-| `summon_over_m` | `250.0` | The shortest trip a mount is summoned for, metres. |
+| `buy_from_vendor` | `true` | A bot without a mount item walks to a merchant and buys a rideable summon item it can afford. |
+| `summon_over_m` | `100.0` | The shortest trip a mount is summoned for, metres. |
 | `dismount_under_m` | `40.0` | A mounted bot dismounts when the rest of the trip is this short. |
 | `speed` | `10.0` | Mounted run and walk speed, m/s. |
-| `item` | `0` | The mount summon item; `0` = the lowest-id rideable mount of the bot's level (4177, the Lilyut horse). |
-| `glider_item` | `0` | The glider item; `0` = the lowest-id glider of the bot's level (16385, Tooloop's old glider). |
+| `item` | `0` | The mount summon item to use; `0` = any rideable mount of the bot's level in its bag. |
+| `glider_item` | `0` | The glider item to use; `0` = any glider of the bot's level in its bag. |
 | `idle_despawn_secs` | `120` | Dismiss a standing mate after this long without a trip (0 = keep it). |
 | `glide_drop_m` | `8.0` | The smallest fall that is worth gliding, metres. |
 | `glide_lookahead_m` | `30.0` | How far ahead the ground is sampled for a ledge, metres (4 to 200; a glide starts only when the edge is within 6 m). |
 | `glide_speed` | `9.0` | Glide horizontal speed, m/s. |
 | `glide_descent` | `3.0` | Glide descent, m/s. |
 
-With `bots.gm_bootstrap` a bot grants itself the lowest-id rideable mount / glider of its level
-when its bag holds none (`/item add self <template> 1`). Without it, a bot only uses what it
-already carries; a mount it never gets is not retried for half an hour.
+A bot without a mount summon item in its bag buys one from a merchant (`buy_from_vendor`, see
+**Buying the item** above); a mount it never gets is not retried for half an hour and a failed
+buy for ten minutes. GM commands are banned, so nothing is granted.
 
 **Limits.** The summon item and the glider are real items from the server data; a server whose
 data has no `item_summon_mates` / glider rows gets no mounts or gliders. There is no capture of

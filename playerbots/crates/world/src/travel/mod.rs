@@ -40,7 +40,7 @@ pub use instance::{
     InstanceDoodad, InstanceExit, InstanceNpc, InstanceSpawn, InstanceWorld, InstanceWorlds,
 };
 pub use mirage::Mirage;
-pub use mount::{GliderItem, MountItem, Mounts};
+pub use mount::{GliderItem, MountItem, Mounts, VendorMount};
 pub use portal::{
     MemoryTome, PortalKit, PortalReagent, Portals, RecallPoint, RespawnPoint, WorldGate,
 };
@@ -149,6 +149,7 @@ impl Travel {
             boat_scrolls = travel.boats.scrolls().len(),
             mounts = travel.mounts.mount_count(),
             gliders = travel.mounts.glider_count(),
+            vendor_mounts = travel.mounts.vendor_mount_count(),
             memory_kib = travel.bytes() / 1024,
             "travel data loaded"
         );

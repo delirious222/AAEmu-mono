@@ -1,11 +1,12 @@
 //! Potion restocking: when the bot runs low on health potions, ask the market for some.
 //!
-//! There is no vendor-buy packet in the protocol, so a bot does not walk to a shop. The
-//! market duty already buys goods from other bots through [`Need`]s (the fishing lures and
-//! guild recovery orders do the same); this module only decides *what* to ask for: the
-//! cheapest tradable health potion the world knows at or below the bot's level, up to the
-//! reserve [`inventory::POTION_RESERVE`], capped by the money the bot has and by the bag
-//! room left. The pure parts (`plan`, `cheapest_health_potion`) are tested directly.
+//! Supplies go through the market rather than a shop: the market duty already buys goods from
+//! other bots through [`Need`]s (the fishing lures and guild recovery orders do the same); this
+//! module only decides *what* to ask for: the cheapest tradable health potion the world knows at
+//! or below the bot's level, up to the reserve [`inventory::POTION_RESERVE`], capped by the money
+//! the bot has and by the bag room left. (Vendor buys do exist — `CSBuyItemsPacket`, which the
+//! gear, crafting and farming goals and the mount feature use — but a potion reserve is a market
+//! matter.) The pure parts (`plan`, `cheapest_health_potion`) are tested directly.
 
 use aa_world::uses::ItemRecovery;
 use aa_world::ItemFacts;

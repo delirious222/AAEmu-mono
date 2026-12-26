@@ -573,6 +573,11 @@ pub struct MountsCfg {
     pub mounts: bool,
     /// Bots equip a glider and glide down a ledge they are walking over.
     pub gliders: bool,
+    /// A bot whose bag holds no mount summon item walks to a merchant that sells a rideable
+    /// summon item it may use and afford and buys it (`CSBuyItemsPacket`). The 1.2 data has
+    /// exactly one vendor-sold rideable mount: the free Storm Dash (item 14878) at the honor
+    /// merchant NPCs.
+    pub buy_from_vendor: bool,
     /// The shortest trip a bot summons its mount for, in metres.
     pub summon_over_m: f32,
     /// A mounted bot dismounts when the trip left is this short (metres).
@@ -580,13 +585,10 @@ pub struct MountsCfg {
     /// Mounted run speed in m/s (the server does not validate character movement; the client
     /// shows the mount and other clients interpolate at this speed).
     pub speed: f32,
-    /// The summon item template a bot grants itself with `bots.gm_bootstrap` when its bag holds
-    /// none; `0` takes the lowest-id rideable mount of its level from the game data (4177, the
-    /// Lilyut horse, in the 1.2 data).
+    /// The mount summon item template to use; `0` takes any rideable mount of the bot's level
+    /// from its bag (the lowest id when it holds several).
     pub item: u32,
-    /// The glider item template a bot grants itself with `bots.gm_bootstrap` when its bag holds
-    /// none; `0` takes the lowest-id glider of its level from the game data (16385, Tooloop's old
-    /// glider, in the 1.2 data).
+    /// The glider item template to use; `0` takes any glider of the bot's level from its bag.
     pub glider_item: u32,
     /// A mounted mate is dismissed (despawned) after standing unused this long, in seconds;
     /// `0` keeps it.
@@ -608,7 +610,8 @@ impl Default for MountsCfg {
             enabled: true,
             mounts: true,
             gliders: true,
-            summon_over_m: 250.0,
+            buy_from_vendor: true,
+            summon_over_m: 100.0,
             dismount_under_m: 40.0,
             speed: 10.0,
             item: 0,
@@ -2481,8 +2484,8 @@ relax_after_secs = 45
     #[test]
     fn the_mounts_are_on_and_documented() {
         let m = Config::default().mounts;
-        assert!(m.enabled && m.mounts && m.gliders);
-        assert_eq!(m.summon_over_m, 250.0);
+        assert!(m.enabled && m.mounts && m.gliders && m.buy_from_vendor);
+        assert_eq!(m.summon_over_m, 100.0);
         assert_eq!(m.dismount_under_m, 40.0);
         assert_documented(
             "mounts",
@@ -2490,7 +2493,8 @@ relax_after_secs = 45
                 "enabled = true",
                 "mounts = true",
                 "gliders = true",
-                "summon_over_m = 250.0",
+                "buy_from_vendor = true",
+                "summon_over_m = 100.0",
                 "dismount_under_m = 40.0",
                 "speed = 10.0",
                 "item = 0",
@@ -2503,7 +2507,7 @@ relax_after_secs = 45
             ],
         );
         let ex = Config::parse(Config::example()).unwrap().mounts;
-        assert!(ex.enabled && ex.mounts && ex.gliders);
+        assert!(ex.enabled && ex.mounts && ex.gliders && ex.buy_from_vendor);
         assert_eq!(ex.speed, 10.0);
         for bad in [
             "[mounts]

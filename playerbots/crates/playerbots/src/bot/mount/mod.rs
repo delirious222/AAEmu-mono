@@ -4,9 +4,9 @@
 //!
 //! | Piece | Where | What |
 //! | --- | --- | --- |
-//! | [`plan`] | pure | When to summon, ride, leave and dismiss, the refusal back-off, and [`plan::find_ledge`]. |
-//! | [`duty`] | here | The glue the brain calls every tick: reads the bag, the equipment and the terrain, carries out the acts. |
-//! | [`Mem`] | here | One per bot, behind the travel state's pointer: the phase, the mate, the glider and the clocks. |
+//! | [`plan`] | pure | When to summon, ride, leave and dismiss, the refusal back-off, [`plan::find_ledge`], and the vendor buy ([`plan::buy_step`], [`plan::pick_vendor`]). |
+//! | [`duty`] | here | The glue the brain calls every tick: reads the bag, the equipment and the terrain, carries out the acts, and walks to a merchant to buy a mount item when the bag holds none. |
+//! | [`Mem`] | here | One per bot, behind the travel state's pointer: the phase, the mate, the glider, the vendor buy and the clocks. |
 //!
 //! # What the server answers
 //!
@@ -25,6 +25,16 @@
 //! Memory: [`Mem`] lives in [`crate::bot::travel::Inner`], so `size_of::<Bot>()` does not grow.
 //! A bot allocates the travel state on its first tick anyway (the portal duty), so the mount
 //! feature adds no fixed cost to a bot that never rides.
+//!
+//! # Buying the item
+//!
+//! GM commands are banned, so a mount item comes from the bag or from a merchant: with
+//! `[mounts] buy_from_vendor`, a bot that stands with an empty bag walks to the closest merchant
+//! that sells a rideable summon item it may use and afford (`Mounts::vendor_mounts`), sends
+//! `CSBuyItemsPacket` within the interaction reach and waits for the item task. The purchase is
+//! silent (a refusal shows as nothing), so a buy backs off after a short wait. The brain yields
+//! an idle goal and starts no other goal while the walk runs (`Brain::tick`,
+//! `Brain::start_goal_with`); a fight or a busy state pauses it and freezes its clocks.
 
 pub mod plan;
 
@@ -34,18 +44,19 @@ mod tests;
 use aa_proto::cs;
 use aa_proto::sc_travel::attach_point;
 use aa_proto::sc_world::BACKPACK_SLOT;
-use aa_world::World;
+use aa_world::{Vec3, World};
 use rustc_hash::FxHashMap;
 
 use crate::bot::ctx::Ctx;
 use crate::bot::gear::refused_since;
-use crate::bot::state::Item;
+use crate::bot::motion::Pace;
+use crate::bot::state::{BotState, Item, UnitKind};
 
 pub use plan::{
-    Act, Acts, Facts, ItemRef, Ledge, Mem, Phase, Rules, DISMOUNT_WAIT_MS, DRY_LAND_M,
-    EQUIP_WAIT_MS, GLIDE_GAP_MS, GLIDE_MIN_REMAINING_M, GLIDE_REFUSE_MS, ITEM_WAIT_MS,
-    MATE_OBJ_WAIT_MS, MOUNT_REACH_M, MOUNT_WAIT_MS, NO_ITEM_MS, REFUSE_MS, RETRY_MS,
-    SUMMON_RETRY_MS, SUMMON_WAIT_MS,
+    Act, Acts, Buy, BuyFacts, BuyOut, Facts, ItemRef, Ledge, Mem, Phase, Rules, VendorCandidate,
+    BUY_REFUSE_MS, BUY_VENDOR_REACH_M, DISMOUNT_WAIT_MS, DRY_LAND_M, EQUIP_WAIT_MS, GLIDE_GAP_MS,
+    GLIDE_MIN_REMAINING_M, GLIDE_REFUSE_MS, ITEM_WAIT_MS, MATE_OBJ_WAIT_MS, MOUNT_REACH_M,
+    MOUNT_WAIT_MS, NO_ITEM_MS, REFUSE_MS, RETRY_MS, SUMMON_RETRY_MS, SUMMON_WAIT_MS,
 };
 
 /// The `[mounts]` rules of this process.
@@ -277,6 +288,10 @@ pub fn duty(ctx: &mut Ctx<'_>) {
             }
         }
     }
+    // The vendor buy: a bot whose bag holds no mount item walks to a merchant that sells one
+    // and buys it (the purchase is silent: the item landing in the bag is the success). The
+    // brain yields the goal and gates new ones while it runs (see `Brain::tick`).
+    buy_duty(ctx, &mut mem, &facts, busy);
     if mem.mounted() {
         ctx.motion.set_speeds(cfg.speed, cfg.speed);
         if mem.mate_obj != 0 && ctx.motion.move_obj() != mem.mate_obj {
@@ -295,6 +310,148 @@ pub fn duty(ctx: &mut Ctx<'_>) {
         }
     }
     *ctx.state.travel.mount_mut() = mem;
+}
+
+/// The vendor buy of one tick: picks an offer when the bot stands with an empty bag, then walks,
+/// buys and waits for the item. A fight or a busy state pauses it; the brain's `buy_go` flag says
+/// the goal was yielded.
+fn buy_duty(ctx: &mut Ctx<'_>, mem: &mut Mem, facts: &Facts, busy: bool) {
+    let cfg = &ctx.cfg.mounts;
+    let now = facts.now_ms;
+    if mem.buy.is_none()
+        && cfg.enabled
+        && cfg.mounts
+        && cfg.buy_from_vendor
+        && facts.mount_item.is_none()
+        && !busy
+        && !facts.combat
+        && !facts.moving
+        && !mem.mounted()
+        && mem.phase == Phase::Idle
+        && now >= mem.buy_off_until_ms
+    {
+        match vendor_offer(ctx, cfg.item) {
+            Some(target) => {
+                ctx.log.debug(format!(
+                    "mount: walking to merchant {} to buy the mount item {} ({} copper)",
+                    target.npc, target.item, target.price
+                ));
+                mem.buy = Some(Buy {
+                    target,
+                    sent_ms: 0,
+                    walk_since_ms: now,
+                });
+            }
+            None => {
+                // nothing to buy here for a while (no offer, none affordable, none in range)
+                mem.buy_off_until_ms = now.saturating_add(BUY_REFUSE_MS);
+            }
+        }
+    }
+    let Some(buy0) = mem.buy else {
+        return;
+    };
+    let mut buy = buy0;
+    let go = mem.buy_go && !busy && !facts.combat;
+    let vendor_obj = vendor_in_reach(ctx.state, buy.target.npc, ctx.state.me.pos);
+    match plan::buy_step(
+        &mut buy,
+        &BuyFacts {
+            now_ms: now,
+            go,
+            bag_item: facts.mount_item.is_some(),
+            vendor_obj,
+        },
+    ) {
+        BuyOut::Nothing => mem.buy = Some(buy),
+        BuyOut::WalkTo { x, y, radius } => {
+            ctx.travel(x, y, radius, Pace::Run);
+            mem.buy = Some(buy);
+        }
+        BuyOut::Buy {
+            npc_obj,
+            item,
+            grade,
+        } => {
+            ctx.out.push(cs::buy_items(
+                npc_obj,
+                &[cs::BuyItem {
+                    item,
+                    grade,
+                    count: 1,
+                    currency: cs::SHOP_MONEY,
+                }],
+            ));
+            ctx.log.debug(format!(
+                "mount: buying the mount item {item} from merchant {} for {} copper",
+                buy.target.npc, buy.target.price
+            ));
+            mem.buy = Some(buy);
+        }
+        BuyOut::Landed => {
+            mem.buy = None;
+            // the no-item back-off no longer applies: the next long trip may summon at once
+            mem.refused_until_ms = 0;
+            ctx.log.debug(format!(
+                "mount: the mount item {} is in the bag",
+                buy.target.item
+            ));
+        }
+        BuyOut::GiveUp => {
+            mem.buy = None;
+            mem.buy_off_until_ms = now.saturating_add(BUY_REFUSE_MS);
+            ctx.log.debug(format!(
+                "mount: the buy of the mount item {} from merchant {} did not land; backing off",
+                buy.target.item, buy.target.npc
+            ));
+        }
+    }
+}
+
+/// The offers around the bot: every vendor-sold mount item that a spawned merchant sells, with
+/// the nearest spawn of that merchant and the horizontal distance to it.
+fn vendor_offer(ctx: &Ctx<'_>, configured: u32) -> Option<VendorCandidate> {
+    let mounts = ctx.world.mounts();
+    let me = ctx.state.me.pos;
+    let mut cands: Vec<VendorCandidate> = Vec::new();
+    for v in mounts.vendor_mounts() {
+        if configured != 0 && v.item != configured {
+            continue;
+        }
+        let Some(m) = mounts.mount(v.item) else {
+            continue;
+        };
+        let Some(spawn) = ctx
+            .world
+            .nearest_npc_spawn(v.npc, Vec3::new(me[0], me[1], me[2]))
+        else {
+            continue;
+        };
+        cands.push(VendorCandidate {
+            npc: v.npc,
+            item: v.item,
+            grade: v.grade,
+            price: v.price,
+            level_req: m.level_req,
+            x: spawn.x,
+            y: spawn.y,
+            dist_m: plan::distance(me, [spawn.x, spawn.y, me[2]]),
+        });
+    }
+    plan::pick_vendor(&cands, ctx.state.me.level, ctx.state.me.money)
+}
+
+/// The vendor unit in reach: the nearest living NPC of `template` within [`BUY_VENDOR_REACH_M`]
+/// of the bot (the server allows 3 m plus a 2 m tolerance).
+fn vendor_in_reach(state: &BotState, template: u32, me: [f32; 3]) -> Option<u32> {
+    state
+        .units
+        .iter()
+        .filter(|(_, u)| u.kind == UnitKind::Npc && u.id == template && !u.dead())
+        .map(|(&obj, u)| (u.dist2d(me), obj))
+        .filter(|(d, _)| *d <= BUY_VENDOR_REACH_M)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, obj)| obj)
 }
 
 /// The bot died, left the world or entered an instance: its mate is gone (the server removes the

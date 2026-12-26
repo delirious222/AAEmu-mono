@@ -743,6 +743,26 @@ impl Brain {
         let combat = Combat::tick(ctx);
         // Mounts and gliders: get off for a fight, summon for a long trip, glide off a ledge.
         super::mount::duty(ctx);
+        // A mount buy in progress owns the bot's feet: an idle goal (rest, wander) is let go and
+        // no other goal starts until the purchase lands or is given up
+        // (`Brain::start_goal_with` gates them); an operator's forced goal wins and the buy
+        // waits it out.
+        if ctx
+            .state
+            .travel
+            .mount_ref()
+            .is_some_and(|m| m.buy.is_some())
+        {
+            let idle = self
+                .goal
+                .as_ref()
+                .is_some_and(|g| matches!(g.kind(), GoalKind::Rest | GoalKind::Wander));
+            if idle && self.choice == GoalChoice::Auto {
+                self.end_goal(ctx, None);
+            }
+            // (a buy in progress means the travel state exists: `mount_mut` creates it anyway)
+            ctx.state.travel.mount_mut().buy_go = self.goal.is_none();
+        }
         let now = ctx.now_ms;
         // A pack carrier (or a bot going back for a dropped one) does not take up anything new
         // but its trade run: no market deal, trade, party, event or duel.
@@ -943,6 +963,18 @@ impl Brain {
         order: Option<PairOrder>,
         args: Option<Box<GoalArgs>>,
     ) {
+        // A mount buy in progress keeps the bot's feet: its walk to the vendor must not be
+        // fought for by another goal. An operator's forced goal still wins (the buy waits it
+        // out); the gate lifts when the purchase lands or is given up.
+        if ctx
+            .state
+            .travel
+            .mount_ref()
+            .is_some_and(|m| m.buy.is_some())
+            && !matches!(self.choice, GoalChoice::Forced(_))
+        {
+            return;
+        }
         self.metrics.as_mut().record_start(
             ctx.now_ms,
             self.goal.is_some(),

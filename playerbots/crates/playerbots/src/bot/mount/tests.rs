@@ -825,3 +825,144 @@ fn a_riding_bot_sends_the_mates_object_id() {
     m.set_move_obj(0);
     assert_eq!(m.move_obj(), 0x400);
 }
+// ---- the vendor buy ----------------------------------------------------------------------------
+
+fn vendor(
+    npc: u32,
+    item: u32,
+    price: i32,
+    level_req: u8,
+    x: f32,
+    y: f32,
+    dist_m: f32,
+) -> VendorCandidate {
+    VendorCandidate {
+        npc,
+        item,
+        grade: 0,
+        price,
+        level_req,
+        x,
+        y,
+        dist_m,
+    }
+}
+
+fn a_buy(now: u64) -> Buy {
+    Buy {
+        target: vendor(7054, 14878, 0, 0, 100.0, 200.0, 50.0),
+        sent_ms: 0,
+        walk_since_ms: now,
+    }
+}
+
+fn buy_facts(now: u64) -> BuyFacts {
+    BuyFacts {
+        now_ms: now,
+        go: true,
+        bag_item: false,
+        vendor_obj: None,
+    }
+}
+
+#[test]
+fn pick_vendor_takes_the_closest_offer_the_bot_can_use_and_afford() {
+    let cands = [
+        vendor(20, 4177, 10_000, 0, 0.0, 0.0, 300.0),
+        vendor(21, 4177, 10_000, 0, 0.0, 0.0, 100.0),
+        vendor(22, 8158, 500_000, 0, 0.0, 0.0, 50.0), // not affordable
+        vendor(23, 23383, 10_000, 10, 0.0, 0.0, 10.0), // level too high
+    ];
+    assert_eq!(pick_vendor(&cands, 5, 20_000).unwrap().npc, 21);
+    // a tie on distance goes to the cheaper item
+    let cands = [
+        vendor(20, 8158, 500_000, 0, 0.0, 0.0, 100.0),
+        vendor(21, 4177, 10_000, 0, 0.0, 0.0, 100.0),
+    ];
+    assert_eq!(pick_vendor(&cands, 5, 600_000).unwrap().item, 4177);
+    // nothing usable or affordable
+    assert!(pick_vendor(&cands, 0, 0).is_none());
+    // a free item is affordable at zero money
+    let cands = [vendor(20, 14878, 0, 0, 0.0, 0.0, 10.0)];
+    assert!(pick_vendor(&cands, 0, 0).is_some());
+}
+
+#[test]
+fn the_buy_walks_then_buys_when_the_vendor_is_in_reach() {
+    let mut buy = a_buy(T0);
+    let mut f = buy_facts(T0);
+    assert_eq!(
+        buy_step(&mut buy, &f),
+        BuyOut::WalkTo {
+            x: 100.0,
+            y: 200.0,
+            radius: BUY_WALK_RADIUS_M
+        }
+    );
+    f.vendor_obj = Some(77);
+    assert_eq!(
+        buy_step(&mut buy, &f),
+        BuyOut::Buy {
+            npc_obj: 77,
+            item: 14878,
+            grade: 0
+        }
+    );
+    assert_eq!(buy.sent_ms, T0);
+    // waiting for the silent purchase
+    assert_eq!(buy_step(&mut buy, &buy_facts(T0 + 5_000)), BuyOut::Nothing);
+    // the item lands in the bag
+    let mut landed = buy_facts(T0 + 6_000);
+    landed.bag_item = true;
+    assert_eq!(buy_step(&mut buy, &landed), BuyOut::Landed);
+}
+
+#[test]
+fn a_paused_buy_freezes_its_walk_clock() {
+    let mut buy = a_buy(T0);
+    let mut f = buy_facts(T0 + 10_000);
+    f.go = false;
+    assert_eq!(buy_step(&mut buy, &f), BuyOut::Nothing);
+    assert_eq!(buy.walk_since_ms, T0 + 10_000);
+    // resuming counts from the pause, not from the start
+    f.go = true;
+    assert_eq!(
+        buy_step(&mut buy, &f),
+        BuyOut::WalkTo {
+            x: 100.0,
+            y: 200.0,
+            radius: BUY_WALK_RADIUS_M
+        }
+    );
+}
+
+#[test]
+fn a_long_walk_or_a_silent_refusal_gives_the_buy_up() {
+    let mut buy = a_buy(T0);
+    let f = buy_facts(T0 + BUY_GIVEUP_MS - 1);
+    assert!(matches!(buy_step(&mut buy, &f), BuyOut::WalkTo { .. }));
+    let f = buy_facts(T0 + BUY_GIVEUP_MS);
+    assert_eq!(buy_step(&mut buy, &f), BuyOut::GiveUp);
+    // after the packet: no item within the wait is a silent refusal
+    let mut buy = a_buy(T0);
+    let mut f = buy_facts(T0);
+    f.vendor_obj = Some(77);
+    buy_step(&mut buy, &f);
+    assert_eq!(buy.sent_ms, T0);
+    let f = buy_facts(T0 + BUY_ITEM_WAIT_MS - 1);
+    assert_eq!(buy_step(&mut buy, &f), BuyOut::Nothing);
+    let f = buy_facts(T0 + BUY_ITEM_WAIT_MS);
+    assert_eq!(buy_step(&mut buy, &f), BuyOut::GiveUp);
+}
+
+#[test]
+fn the_buy_is_dropped_when_the_bot_goes() {
+    let mut mem = Mem {
+        buy: Some(a_buy(T0)),
+        buy_go: true,
+        ..Default::default()
+    };
+    mem.on_gone();
+    assert!(mem.buy.is_none());
+    assert!(!mem.buy_go);
+}

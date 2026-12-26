@@ -804,9 +804,10 @@ fn mounts_and_gliders_of_the_real_data() {
     };
     let m = w.mounts();
     println!(
-        "mounts: {} rideable summon items, {} gliders",
+        "mounts: {} rideable summon items, {} gliders, {} vendor offers",
         m.mount_count(),
-        m.glider_count()
+        m.glider_count(),
+        m.vendor_mount_count()
     );
     // The 1.2 default of `[mounts] item = 0`: the Lilyut horse.
     let horse = m.mount(4177).expect("item 4177 summons the Lilyut horse");
@@ -820,5 +821,27 @@ fn mounts_and_gliders_of_the_real_data() {
     // Every loaded mount has a summon skill and a driver seat (the loader drops the rest).
     for (item, row) in m.iter_mounts().take(20) {
         assert_ne!(row.use_skill, 0, "mount {item} has no use skill");
+    }
+    // The one vendor-sold rideable mount of the 1.2 data: the free Storm Dash at the honor
+    // merchants, offered at the basic grade (the item is ungradable).
+    let vendor = aa_world::travel::VendorMount {
+        item: 14878,
+        npc: 7054,
+        grade: 0,
+        price: 0,
+    };
+    assert!(
+        m.vendor_mounts().contains(&vendor),
+        "the honor merchant sells the free Storm Dash: {:?}",
+        m.vendor_mounts()
+    );
+    // Every vendor offer is a rideable mount of an NPC with the merchant role.
+    for v in m.vendor_mounts() {
+        assert!(m.is_mount(v.item), "vendor offer {} is not a mount", v.item);
+        assert!(
+            w.npc(v.npc).is_some_and(|n| n.is_merchant()),
+            "vendor {} has no merchant role",
+            v.npc
+        );
     }
 }

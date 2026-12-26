@@ -1,5 +1,6 @@
 //! The pure decisions of the mount and glider feature: when to summon, ride, leave and dismiss
-//! a mate, when to put a glider on, and when a ledge is worth gliding down.
+//! a mate, when to put a glider on, when a ledge is worth gliding down, and when a bot without
+//! a mount item walks to a vendor and buys one.
 //!
 //! Nothing here reads a clock or sends a packet: the caller fills a [`Facts`] and gets at most
 //! two [`Act`]s, and every wait has a deadline and a back-off. The glue that turns the acts into
@@ -49,6 +50,19 @@ pub const GLIDE_MIN_REMAINING_M: f32 = 20.0;
 /// steps along the ground and glides when the ground falls away, so a cliff 30 m ahead is no
 /// reason to start (the glide would end on the level ground in front of it).
 pub const GLIDE_START_EDGE_M: f32 = 6.0;
+/// How close the bot may stand to the vendor and still send the buy: the server's interaction
+/// reach is 3 m plus a 2 m tolerance (`NPC_INTERACTION_REACH_METERS`), and the bot walks to 2 m
+/// of the spawn.
+pub const BUY_VENDOR_REACH_M: f32 = 4.5;
+/// The walk to the vendor stops this close (metres) to its spawn.
+pub const BUY_WALK_RADIUS_M: f32 = 2.0;
+/// A walk to the vendor that lasts longer than this (active time only) is given up, ms.
+pub const BUY_GIVEUP_MS: u64 = 4 * 60_000;
+/// How long the bought item may take to land in the bag after `CSBuyItems` (the purchase is
+/// silent: a refusal shows as nothing).
+pub const BUY_ITEM_WAIT_MS: u64 = 10_000;
+/// After a give-up or an empty offer, no new vendor is picked for this long.
+pub const BUY_REFUSE_MS: u64 = 10 * 60_000;
 /// Two samples of the terrain closer than this below the step before are a cliff, not a slope
 /// (metres per [`LEDGE_STEP_M`]).
 const LEDGE_STEP_M: f32 = 2.0;
@@ -237,6 +251,139 @@ pub struct GliderPending {
     pub grant: bool,
 }
 
+/// One vendor offer: a mount item a merchant sells, where the merchant stands and how far it is
+/// from the bot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VendorCandidate {
+    /// The vendor NPC template.
+    pub npc: u32,
+    /// The mount summon item template.
+    pub item: u32,
+    /// The grade the buy entry must carry.
+    pub grade: u8,
+    /// The copper price (`items.price`; 0 = free).
+    pub price: i32,
+    /// The item's level requirement.
+    pub level_req: u8,
+    /// Where the vendor stands (the nearest spawn of its template).
+    pub x: f32,
+    /// See [`VendorCandidate::x`].
+    pub y: f32,
+    /// How far the bot is from the vendor (metres, horizontal).
+    pub dist_m: f32,
+}
+
+/// The vendor buy in progress: what to walk to, what to buy, and the clocks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Buy {
+    /// The vendor offer the bot picked.
+    pub target: VendorCandidate,
+    /// Bot clock when `CSBuyItems` was sent (0 = still walking).
+    pub sent_ms: u64,
+    /// Bot clock the walk started at; frozen while the buy is paused.
+    pub walk_since_ms: u64,
+}
+
+/// What the buy step knows this tick.
+#[derive(Debug, Clone, Copy)]
+pub struct BuyFacts {
+    /// Bot clock, ms.
+    pub now_ms: u64,
+    /// The brain yielded the goal and nothing blocks: the buy may walk.
+    pub go: bool,
+    /// A mount summon item is in the bag: the purchase landed.
+    pub bag_item: bool,
+    /// The vendor unit in reach (its object id), `None` when it is not in view.
+    pub vendor_obj: Option<u32>,
+}
+
+/// What the buy step asks the duty to do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BuyOut {
+    /// The buy waits (paused, or the item is awaited after the packet was sent).
+    Nothing,
+    /// Walk to the vendor's spawn.
+    WalkTo {
+        /// Spawn x.
+        x: f32,
+        /// Spawn y.
+        y: f32,
+        /// Stop radius, metres.
+        radius: f32,
+    },
+    /// `CSBuyItems` on the vendor unit in reach.
+    Buy {
+        /// The vendor's object id.
+        npc_obj: u32,
+        /// The mount item template.
+        item: u32,
+        /// The grade the entry carries.
+        grade: u8,
+    },
+    /// The item is in the bag: end the buy (and drop the no-item back-off).
+    Landed,
+    /// The walk or the silent purchase ran out: end the buy and back off.
+    GiveUp,
+}
+
+/// One step of the vendor buy. Pure: `buy` is the only mutable input. `Landed` and `GiveUp` end
+/// the buy (the caller clears `Mem::buy`); `Nothing` means it waits (paused, or the item is
+/// awaited after the packet was sent).
+pub fn buy_step(buy: &mut Buy, f: &BuyFacts) -> BuyOut {
+    if f.bag_item {
+        return BuyOut::Landed;
+    }
+    if !f.go {
+        // paused (a fight, a busy state, no yielded goal): freeze the walk clock so the
+        // give-up only counts active time
+        buy.walk_since_ms = f.now_ms;
+        return BuyOut::Nothing;
+    }
+    let now = f.now_ms;
+    if buy.sent_ms == 0 {
+        if let Some(npc_obj) = f.vendor_obj {
+            buy.sent_ms = now;
+            return BuyOut::Buy {
+                npc_obj,
+                item: buy.target.item,
+                grade: buy.target.grade,
+            };
+        }
+        if now >= buy.walk_since_ms.saturating_add(BUY_GIVEUP_MS) {
+            return BuyOut::GiveUp;
+        }
+        return BuyOut::WalkTo {
+            x: buy.target.x,
+            y: buy.target.y,
+            radius: BUY_WALK_RADIUS_M,
+        };
+    }
+    if now >= buy.sent_ms.saturating_add(BUY_ITEM_WAIT_MS) {
+        // the purchase is silent: no item task and no item in the bag means it was refused
+        return BuyOut::GiveUp;
+    }
+    BuyOut::Nothing
+}
+
+/// Picks the vendor to walk to among the offers: the closest one the bot may use and afford; a
+/// tie is broken by the cheaper price, then the lower item id. `None` when no offer qualifies.
+pub fn pick_vendor(cands: &[VendorCandidate], level: u8, money: i64) -> Option<VendorCandidate> {
+    let mut best: Option<(f32, i64, u32, VendorCandidate)> = None;
+    for c in cands {
+        if c.level_req > level || c.price < 0 || i64::from(c.price) > money {
+            continue;
+        }
+        let key = (c.dist_m, i64::from(c.price), c.item);
+        if best
+            .as_ref()
+            .is_none_or(|(bd, bp, bi, _)| key < (*bd, *bp, *bi))
+        {
+            best = Some((key.0, key.1, key.2, *c));
+        }
+    }
+    best.map(|b| b.3)
+}
+
 /// Everything the feature remembers about one bot. Kept behind the travel state's one pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Mem {
@@ -273,6 +420,12 @@ pub struct Mem {
     pub glide_skill: u32,
     /// Bot clock of the last glider deploy cast.
     pub glide_sent_ms: u64,
+    /// A vendor buy in progress (walk to the merchant, buy the mount item).
+    pub buy: Option<Buy>,
+    /// The brain yielded the goal: the buy may walk (set every tick by the brain).
+    pub buy_go: bool,
+    /// No new vendor is picked before this bot clock (a give-up or an empty offer).
+    pub buy_off_until_ms: u64,
 }
 
 impl Mem {
@@ -406,6 +559,8 @@ impl Mem {
         self.forget_mate();
         self.glider_pending = None;
         self.phase = Phase::Idle;
+        self.buy = None;
+        self.buy_go = false;
     }
 }
 

@@ -13,6 +13,10 @@
 //! `systems/skills/glider.rs` of AAEmu-1.2-Rust). [`Mounts::default_glider`] is the default a
 //! bot grants itself when its bag holds none.
 //!
+//! A **vendor-sold mount** is listed by [`Mounts::vendor_mounts`]: the NPC templates (with the
+//! merchant role) that sell a rideable summon item, the grade a buy entry must carry and the
+//! copper price — what a bot walks to a shop for when its bag holds none.
+//!
 //! The default item ids the live data resolves to are checked by the ignored real-data test
 //! `mounts_of_the_real_data` in `crates/world/tests/travel_real_data.rs` (mount 4177, glider
 //! 16392). A server whose data has no such rows simply gets an empty catalog and the bots do
@@ -53,11 +57,28 @@ pub struct GliderItem {
     pub level_req: u8,
 }
 
+/// A rideable mount summon item a vendor sells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VendorMount {
+    /// The mount summon item template.
+    pub item: u32,
+    /// The vendor NPC template (the merchant role; a caller still checks that it spawns).
+    pub npc: u32,
+    /// The grade a `CSBuyItems` entry must carry: the server normalises the stock grade through
+    /// the item template (`MerchantGoods::sells_item_at_grade`) — a fixed grade wins, a
+    /// gradable item takes the stock row's grade, anything else is basic (0).
+    pub grade: u8,
+    /// `items.price` in copper (0 = free; the server charges this for a copper entry).
+    pub price: i32,
+}
+
 /// The mount and glider catalog, loaded once with the [`crate::World`].
 #[derive(Debug, Default)]
 pub struct Mounts {
     mounts: IdMap<MountItem>,
     gliders: IdMap<GliderItem>,
+    /// The mount summon items the vendors sell, sorted by item then NPC template.
+    vendor_mounts: Vec<VendorMount>,
 }
 
 impl Mounts {
@@ -117,9 +138,13 @@ impl Mounts {
                 },
             )?;
         }
+        let mounts = IdMap::build(mounts);
+        let gliders = IdMap::build(gliders);
+        let vendor_mounts = load_vendor_mounts(conn, &mounts)?;
         Ok(Mounts {
-            mounts: IdMap::build(mounts),
-            gliders: IdMap::build(gliders),
+            mounts,
+            gliders,
+            vendor_mounts,
         })
     }
 
@@ -141,6 +166,16 @@ impl Mounts {
     /// Whether `item` is a glider.
     pub fn is_glider(&self, item: u32) -> bool {
         self.gliders.contains(item)
+    }
+
+    /// The rideable mount summon items the vendors sell, sorted by item then NPC template.
+    pub fn vendor_mounts(&self) -> &[VendorMount] {
+        &self.vendor_mounts
+    }
+
+    /// Vendor-sold mount items known.
+    pub fn vendor_mount_count(&self) -> usize {
+        self.vendor_mounts.len()
     }
 
     /// The default rideable mount of a character of `level`: the lowest item id it may use.
@@ -188,8 +223,69 @@ impl Mounts {
 
     /// Approximate heap bytes held.
     pub fn bytes(&self) -> usize {
-        self.mounts.shallow_bytes() + self.gliders.shallow_bytes()
+        self.mounts.shallow_bytes()
+            + self.gliders.shallow_bytes()
+            + self.vendor_mounts.capacity() * std::mem::size_of::<VendorMount>()
     }
+}
+
+/// The mount summon items the vendors sell (`merchants` x `merchant_goods` x `items` x `npcs`,
+/// like the server's shop loader): only NPCs with the merchant role (the server refuses a
+/// purchase at any other), only rideable mount items, and the grade a buy entry must carry
+/// follows the server's normalisation. A database without the shop tables — a test fixture —
+/// yields an empty list.
+fn load_vendor_mounts(conn: &Connection, mounts: &IdMap<MountItem>) -> Result<Vec<VendorMount>> {
+    for t in ["merchants", "merchant_goods"] {
+        if !table_exists(conn, t)? {
+            return Ok(Vec::new());
+        }
+    }
+    // price, gradability and fixed grade of the mount items
+    let mut info: std::collections::HashMap<u32, (i32, bool, i32)> =
+        std::collections::HashMap::new();
+    each_row(
+        conn,
+        "SELECT id, price, gradable, fixed_grade FROM items",
+        |r| {
+            let item = r.u32(0);
+            if mounts.contains(item) {
+                info.insert(item, (r.int(1) as i32, r.flag(2), r.int(3) as i32));
+            }
+        },
+    )?;
+    let mut out = Vec::new();
+    each_row(
+        conn,
+        "SELECT mc.npc_id, mg.item_id, mg.grade_id, n.merchant \
+         FROM merchants mc \
+         JOIN merchant_goods mg ON mg.merchant_pack_id = mc.merchant_pack_id \
+         JOIN npcs n ON n.id = mc.npc_id",
+        |r| {
+            if !r.flag(3) {
+                return;
+            }
+            let item = r.u32(1);
+            let Some(&(price, gradable, fixed)) = info.get(&item) else {
+                return;
+            };
+            let grade = if fixed >= 0 {
+                fixed as u8
+            } else if gradable {
+                r.u8(2)
+            } else {
+                0
+            };
+            out.push(VendorMount {
+                item,
+                npc: r.u32(0),
+                grade,
+                price,
+            });
+        },
+    )?;
+    out.sort_unstable();
+    out.dedup_by(|a, b| a.item == b.item && a.npc == b.npc);
+    Ok(out)
 }
 
 /// The models that declare a driver seat.
@@ -215,28 +311,38 @@ mod tests {
     fn db() -> Connection {
         let c = Connection::open_in_memory().unwrap();
         c.execute_batch(
-            "CREATE TABLE items (id INT, use_skill_id INT, level_requirement INT, price INT);
-             CREATE TABLE npcs (id INT, model_id INT);
+            "CREATE TABLE items (id INT, use_skill_id INT, level_requirement INT, price INT,
+                                 gradable TEXT, fixed_grade INT);
+             CREATE TABLE npcs (id INT, model_id INT, merchant TEXT);
              CREATE TABLE item_summon_mates (id INT, item_id INT, npc_id INT);
-             CREATE TABLE item_backpacks (id INT, item_id INT, backpack_type_id INT);
+             CREATE TABLE item_backpacks (id INT, item_id, backpack_type_id INT);
+             CREATE TABLE merchants (id INT, npc_id INT, merchant_pack_id INT);
+             CREATE TABLE merchant_goods (id INT, merchant_pack_id INT, item_id INT,
+                                          grade_id INT);
              CREATE TABLE model_bindings (id INT, owner_id INT, owner_type TEXT,
                                           attach_point_id INT, horse_rein TEXT);
              INSERT INTO items VALUES
-                 (4177, 10602, 0, 10000),
-                 (8158, 10602, 0, 500000),
-                 (4941, 11318, 0, 10000),
-                 (16392, 12373, 0, 0),
-                 (23383, 17406, 10, 30000),
-                 (29796, 0, 0, 5000);
-             INSERT INTO npcs VALUES (3599, 139), (5431, 450), (4944, 140);
+                 (4177, 10602, 0, 10000, 'f', -1),
+                 (8158, 10602, 0, 500000, 'f', -1),
+                 (4941, 11318, 0, 10000, 'f', -1),
+                 (16392, 12373, 0, 0, 'f', -1),
+                 (23383, 17406, 10, 30000, 'f', -1),
+                 (29796, 0, 0, 5000, 'f', -1),
+                 (14878, 15174, 0, 0, 'f', -1);
+             INSERT INTO npcs VALUES (3599, 139, 'f'), (5431, 450, 'f'), (4944, 140, 'f'),
+                                     (7043, 1070, 'f'), (20, 900, 't'), (21, 901, 'f');
              INSERT INTO item_summon_mates VALUES (1, 4177, 3599), (2, 8158, 5431),
-                                                  (3, 4941, 4944);
+                                                  (3, 4941, 4944), (4, 14878, 7043);
              INSERT INTO item_backpacks VALUES (1, 16392, 2), (2, 23383, 2),
                                                (3, 29796, 2), (4, 16493, 1);
+             INSERT INTO merchants VALUES (1, 20, 192), (2, 21, 193);
+             INSERT INTO merchant_goods VALUES (1, 192, 4177, 0), (2, 193, 8158, 0),
+                                               (3, 192, 999, 0), (4, 192, 14878, 1);
              INSERT INTO model_bindings VALUES (1, 139, 'Model', 1, 'f'),
                                                (2, 139, 'Model', 2, 'f'),
                                                (3, 450, 'Model', 1, 'f'),
-                                               (4, 140, 'Model', 57, 'f');",
+                                               (4, 140, 'Model', 57, 'f'),
+                                               (5, 1070, 'Model', 1, 'f');",
         )
         .unwrap();
         c
@@ -251,7 +357,8 @@ mod tests {
         assert!(m.mount(4941).is_none());
         assert!(m.is_mount(4177));
         assert!(!m.is_mount(16392));
-        assert_eq!(m.mount_count(), 2);
+        assert_eq!(m.mount(14878).map(|m| m.npc), Some(7043));
+        assert_eq!(m.mount_count(), 3);
     }
 
     #[test]
@@ -286,6 +393,35 @@ mod tests {
         let m = Mounts::load(&Connection::open_in_memory().unwrap()).unwrap();
         assert_eq!(m.mount_count(), 0);
         assert_eq!(m.glider_count(), 0);
+        assert_eq!(m.vendor_mount_count(), 0);
         assert_eq!(m.default_mount(50), None);
+    }
+
+    #[test]
+    fn vendors_of_mount_items_are_listed_with_the_buy_grade() {
+        let m = Mounts::load(&db()).unwrap();
+        let v = m.vendor_mounts();
+        // merchant 20 sells the Lilyut horse for 10000 copper at the basic grade
+        assert!(v.contains(&VendorMount {
+            item: 4177,
+            npc: 20,
+            grade: 0,
+            price: 10000,
+        }));
+        // the seller of 8158 has no merchant role, and 999 is not a mount
+        assert!(!v.iter().any(|e| e.item == 8158 || e.item == 999));
+    }
+
+    #[test]
+    fn a_free_vendor_mount_is_offered_at_the_basic_grade() {
+        let m = Mounts::load(&db()).unwrap();
+        // the stock row says grade 1, but the item is ungradable: the server's normalisation
+        // (`sells_item_at_grade`) offers it at 0, and the price is 0 copper
+        assert!(m.vendor_mounts().contains(&VendorMount {
+            item: 14878,
+            npc: 20,
+            grade: 0,
+            price: 0,
+        }));
     }
 }
