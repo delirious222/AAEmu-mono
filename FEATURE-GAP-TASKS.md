@@ -94,7 +94,15 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   instead of code/`battlefields.json` scoring; check the arena diff line-by-line against
   the mirrored-C#-bug list (double entry charge, corps cleanup keyed 0/1, `AddScore`
   hardcoding). Coordinate with the uncommitted `systems/instances/*` changes — one owner.
-- [ ] **9. Quest blockers** (S–M)
+- [ ] **9. Quest blockers** (S–M) — mirror-decide + dispositions landed 2026-12-26 (live
+  sample pending): `QuestActObjZoneMonsterHunt` formally mirror-decided — zero loaded uses
+  (both detail rows' acts point at absent components; the C# defect is documented in
+  PORTING.md; the non-score cap and the score branch are now both pinned by tests). The 10
+  blocked contexts and the 43 missing-act-target quests are dispositioned in
+  `Docs/wiki/Quest-Audit.md` §"Phase 5 dispositions (2026-12-26)": reward-class references
+  degrade by design (the engine filters unknown templates), blocker-class references mirror
+  absent retail templates (targets not recoverable without the RE oracle; nothing crashes
+  at runtime). Remaining: the 622-quest live sample in a phase-2 session.
   Fix or formally mirror-decide `QuestActObjZoneMonsterHunt` never-completes
   (`count > Count` vs capped objective); clear the 10 blocked/no-component quests and the
   43 missing-act-target cases from `quest_audit`; then sample-run the 622 needs-review

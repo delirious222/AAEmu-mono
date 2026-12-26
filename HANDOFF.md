@@ -83,13 +83,22 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   panics on client or DB input. TODO/FIXME triaged (100 in src, not 166; none stale;
   `move_verify.rs` has none). playerbots clippy cleaned (8 warnings) + CI-enforced.
   Details and the `.expect()` follow-up decision: §4 Phase 4.
+- **Phase 5 started (2026-12-26): quest blockers (FEATURE-GAP task 9, owner pick).** The
+  §4 suggested order is stale (a guild hall exists nowhere; battle pets/airships/siege/
+  group dungeons/cash shop are already built) and the P1/P2 checkboxes are stale in both
+  directions; the RE-oracle tasks need the Ghidra machine, which this one lacks. Fresh
+  `quest_audit` run (DB SHA unchanged): 10 blocked contexts, 43 quests / 113 missing act
+  targets, 622 needs-review. `QuestActObjZoneMonsterHunt` formally mirror-decided (zero
+  loaded uses; score branch newly pinned by a test); the contexts and quests are
+  dispositioned in `Docs/wiki/Quest-Audit.md`. The 622-quest live sample defers to phase 2.
+  Details: §4 Phase 5.
 
 ## 3. Verify before you commit (run from `rust/`)
 
 ```powershell
 cargo fmt --all --check                                  # CI rustfmt is strict
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked                          # expect 6060 pass / 0 fail
+cargo test --workspace --locked                          # expect 6061 pass / 0 fail
 cargo test -p aaemu-physics                              # golden/DLL-oracle tests: bit-exactness
 ```
 
@@ -180,9 +189,25 @@ k18 partial and siege-honor k19 (deliberate).
   `cargo clippy --workspace --all-targets -- -D warnings` exits 0; lib tests 1830 pass; new
   `playerbots-clippy` CI job enforces it (ubuntu, pinned toolchain, `--locked`).
 
-### Phase 5 — Content P1 (pick by server goals; suggested order)
-Group dungeons (5-person instances) → trade runs → guild hall construction → battle pets →
-airships → siege → cash shop. Details and oracles in `FEATURE-GAP-TASKS.md` P1/P2.
+### Phase 5 — Content (owner picked: quest blockers, task 9) — dispositions landed 2026-12-26
+The suggested order (group dungeons → trade runs → guild hall → battle pets → airships →
+siege → cash shop) is stale: a guild hall exists nowhere in code or backlog; battle pets
+(mates), airships (transfers), siege (dominion), group dungeons (`systems/instances`, incl.
+indun) and the cash shop are already built. FEATURE-GAP P1/P2 checkboxes are stale in both
+directions (11/13 largely done, 18 appears done — unverified; 5/12/16/17 genuinely open),
+and the RE-oracle tasks (5/7/8/10/14/15/17) need the Ghidra machine — `D:\aa-re`/`ghidra-work`
+are absent here; `CLIENT-DB-GAP-AUDIT.md` is the only oracle on this machine.
+**Landed (task 9):** fresh `quest_audit` run (DB SHA unchanged) + `QuestActObjZoneMonsterHunt`
+mirror decision (both branches pinned by tests; the score-branch test is new) + formal
+dispositions of the 10 blocked contexts and the 43 missing-act-target quests — see
+`Docs/wiki/Quest-Audit.md` §"Phase 5 dispositions (2026-12-26)". Workspace gate after the
+test addition: 6061 passed / 0 failed / 382 ignored.
+**Remaining in task 9:** the 622-quest live sample (phase-2 session, with the bot farm).
+**Next content candidates runnable on this machine:** task 16 housing live updates (S–M —
+packet types exist in `housing/packets.rs`, senders + `housing_deco_limits` open), task 12
+aggro-links data portion (`npc_aggro_links`/`aggro_links`/`ai_files` unloaded; the typeless
+interaction packets need the oracle), task 15 economy-feedback senders (the four craft-error
+verifications need the oracle; phase 2 resolves them live).
 
 ## 5. Constraints and gotchas
 

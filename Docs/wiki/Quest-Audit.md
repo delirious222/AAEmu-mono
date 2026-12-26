@@ -1,7 +1,8 @@
 # Quest Technical Audit
 
 - Audience: Contributors and testers
-- Last verified against: `rust-rewrite` working tree on October 13, 2026
+- Last verified against: `rust-rewrite` working tree on October 13, 2026; dispositions
+  refreshed against the `AAEmu-mono` tree on 2026-12-26 (database SHA unchanged)
 - Target: ArcheAge 1.2 (`r208022`)
 
 ## Result and scope
@@ -125,6 +126,55 @@ and Nation requirements), and authored NPC paths/actions requiring content and
 live verification. The NPC action fields are wired; this does not certify all
 32 affected quests. Neither static accounting nor these fixes prove every quest
 playable.
+
+## Phase 5 dispositions (2026-12-26)
+
+Fresh `audit.py` run against the same `compact.sqlite3` (SHA-256 unchanged): the open counts
+are current, not inherited — 10 blocked contexts, 43 quests / 113 references with
+`missing_act_target`, 622 `needs_review` (the live sample run defers to the bot-verification
+session). The three open question groups are dispositioned here; the ledger keeps flagging
+them, because the targets are still absent.
+
+**`QuestActObjZoneMonsterHunt` — formally mirror-decided (kept as-is).** The 1.2 data holds
+exactly two detail rows (`quest_act_obj_zone_monster_hunts` ids 1 and 3); each is referenced
+by exactly one `quest_acts` row (14358 → component 10168, 20934 → component 15268) and
+neither component exists in `quest_components`, so zero loaded quests can reach the act.
+Retail C# carries the same defect (PORTING.md "C# bugs noticed": the non-score branch wants
+`count > Count` while `AddObjective` caps at `MaxObjective` = `Count`), so the mirror is
+retail-faithful and a fix would diverge without benefit. Both branches are now pinned by
+tests: the non-score cap by `objective_acts_progress_on_their_events`, and the score branch
+(`kills * Count >= Score`; `MaxObjective = Score / Count + 1`) by
+`zone_monster_hunt_score_branch_completes_at_the_score_threshold` (added 2026-12-26).
+
+**The ten component-less contexts — classified; no content invented.** 1391 (`마을을
+지켜라`, category 27, zone 0) is referenced by no quest-reference table (`sphere_quests`,
+`sphere_accept_quest_quests`, `item_accept_quests`, `doodad_func_quests`,
+`doodad_func_require_quests`, `game_schedule_quests`, `quest_task_quests`,
+`accept_quest_effects`, `quest_act_obj_complete_quests`, component accept/condition tables):
+unused/reserved, no player impact. 3748 and 3750–3757 (`수상한 농장`, `하디르의 농장
+인던연출3–10`, category 63 "[던전] 하디르의 농장", zone 169 `instance_hadir_farm`) are
+referenced by `sphere_quests` rows 725–734 (triggers 3/4) and the eight staging contexts
+share `detail_id` 5 — instance-staging helpers ("인던연출"), not player quests; the sphere
+mapping only drives markers of active quests and these can never be active (no components).
+Dangling but harmless; classified auxiliary alongside the 109 above.
+
+**The 43 `missing_act_target` quests — dispositioned by class.** 74 references across 33
+quests are `QuestActSupplyItem`/`QuestActSupplySelectiveItem` reward rows; the reward pool
+already filters unknown item templates (the engine comment counts 282 such rows in the 1.2
+`quest_act_supply_items`), the quest still completes and the remaining rewards are
+unaffected — reward degradation by design. The other 39 references across 22 quests (12 of
+these carry both classes) name targets verified absent: `npcs` 9177, 9179, 9181–9184,
+13854, 13856–13858, 13987, 14088; `items` 16160, 16214, 16240, 18448, 19483, 19490,
+19497 and 29153 (absent from `npcs`, `items` and `doodad_almighties` alike). Families: the
+"피 묻은 손" gear chain of the Burnt Castle Armory instance (zone 168, category 56, 11
+quests — NPC ids 9177–9184 are gaps between existing 9174/9178/9180/9185); the fishing-rift
+family (zone 197, category 106, 6 quests); and 1431, 1960, 2144, 2895 (named "(개발중)" —
+in development in the retail data itself) and 5649 ("_test" suffix). Runtime degrades
+gracefully: acceptor ids never match and event ids never fire, so these quests are
+unstartable or unfinishable, nothing crashes, and no other quest is affected. The intended
+targets are not recoverable without the RE oracle (the Ghidra project and client pack are
+not on this machine); the findings remain open in the ledger as content-blocked mirrors of
+retail data corruption, per the optional-versus-unavoidable distinction above.
 
 ## Follow-up validation
 
