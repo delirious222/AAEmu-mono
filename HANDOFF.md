@@ -21,23 +21,42 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
 
 ## 2. Current state (2026-12-26)
 
-- **Branch/remote:** local `main`, 14 commits ahead of `origin/main`
+- **Branch/remote:** local `main` tracks `origin/main`
   (`origin` = `https://github.com/delirious222/AAEmu-mono`, the personal mirror and push target on
   this machine; also configured: `bots`, `stsiakal` — do not push to those without asking).
   Note: `AGENTS.md` §"Git remotes" describes an *upstream* setup (`aaemu12`, lane worktrees at
   `D:/aaemu-wt`) that does not exist on this machine; trust `git remote -v`.
+  **⚠️ 2026-12-26: history was rewritten** (`git filter-repo`), so *every* commit hash changed —
+  old hashes quoted in notes (e.g. `173fde416` → `31daf8ce3`, `9017e96f9` → `c54705537`) no longer
+  resolve. `git status` shows a huge SHA-level ahead/behind (4754/4739) because origin still holds
+  the pre-rewrite graph; content is identical. Pushing therefore requires
+  `git push --force origin main`. filter-repo also removed the `origin` remote and all remote refs
+  as a safety measure; `origin` was re-added and the upstream restored (`bots`/`stsiakal` refs
+  untouched).
 - **CI on `origin/main` is red** since 2026-12-13 (rustfmt, clippy `-D warnings`, build & test).
-  Root causes all fixed in unpushed commit `173fde416` (36 files): rustfmt reflow of 12 `sc_packet!`
-  files, 38 `needless_range_loop` fixes (aaemu-physics + aaemu-game), 2 config-guard tests aligned
-  with the tuned shipped configs (`00fb2e540`, `0fe853e14`), FEATURE-GAP task-4 checkbox.
+  Root causes all fixed in unpushed commit `31daf8ce3` (ex-`173fde416`, 36 files): rustfmt reflow
+  of 12 `sc_packet!` files, 38 `needless_range_loop` fixes (aaemu-physics + aaemu-game), 2
+  config-guard tests aligned with the tuned shipped configs, FEATURE-GAP task-4 checkbox.
   Verified locally: `cargo fmt --all --check` clean, `cargo clippy --workspace --all-targets
   --locked -- -D warnings` clean, `cargo test --workspace --locked` → **6060 passed / 0 failed /
   382 ignored** (the 382 ignored need a live stack; see `rust/LIVE-TESTING.md`).
-- **⚠️ Push blocker:** unpushed commit `98de3725c` contains `Ministral-3.Q4_K_S.gguf` (2.05 GB).
-  GitHub rejects blobs >100 MB, so **no push of these 14 commits will succeed** until history is
-  rewritten: `git filter-repo --invert-paths --path Ministral-3.Q4_K_S.gguf --force` (file stays on
-  disk; `.gitignore` already excludes it). The range includes merge commit `9017e96f9` — verify the
-  rewritten graph before pushing. Side effect: `.git` shrinks from ~2.1 GB.
+- **✅ History rewrite done (2026-12-26):** `Ministral-3.Q4_K_S.gguf` (2.05 GB) dropped from all
+  refs via `git filter-repo --invert-paths --path Ministral-3.Q4_K_S.gguf --force` (installed with
+  `py -m pip install git-filter-repo`; the exe is **not on PATH** — invoke it by full path under
+  `%LOCALAPPDATA%\Python\pythoncore-3.15-64\Scripts\`). `.git` shrank ~2.1 GB → ~241 MB; graph
+  verified intact (merge commit preserved, `git log --all -- …gguf` empty). Caveat: the gguf was
+  *tracked* in HEAD, so filter-repo's final checkout deleted it from disk; it was recovered
+  byte-identical (2,053,250,432 bytes) from the pre-rewrite bundle
+  `C:\Users\Marvin\AAEmu-mono-pre-filter-repo-20261226.bundle` (2.1 GiB — delete once the force
+  push is verified). The file is gitignored (`.gitignore:25`).
+- **⚠️ Push still blocked — owner decision pending:** the same unpushed commit also introduced
+  `playerbots-data/nav_main_world.bin` (217 MB) and `playerbots-data/heights_main_world.bin`
+  (166 MB), plus an accidental nested duplicate dir `playerbots-data/playerbots-data/` (a full
+  copy of the baked data — likely a `bake --out` run from the wrong cwd; candidates for cleanup).
+  They never reached GitHub and exceed its 100 MB blob limit, so the force push will be rejected
+  until they are handled. Both are re-bakeable artifacts (`playerbots bake`,
+  `playerbots/docs/DATA-FORMATS.md`). Options: strip the paths + gitignore (keep on disk) or move
+  to Git LFS. Owner chose "leave as-is" on 2026-12-26 — revisit before pushing.
 - **Config hygiene:** tuning was committed into shipped `app/Configurations/*.json` twice, each time
   breaking guard tests that were then realigned. Machine-specific values belong in gitignored
   `Config.Local.json` (see `Docs/wiki/Documentation-Maintenance.md`) — prefer that for future tuning.
@@ -64,10 +83,13 @@ cargo test -p aaemu-physics                              # golden/DLL-oracle tes
 
 ## 4. Goals, in priority order
 
-### Phase 0 — Unblock the push (do first)
-1. Rewrite history to drop `Ministral-3.Q4_K_S.gguf` (command in §2), verify `git log`/graph intact.
-2. Push `main`; watch `rust.yml` go green (fmt/clippy/test/coverage/`sc-ratchet` all addressed by
-   `173fde416`).
+### Phase 0 — Unblock the push (partially done 2026-12-26)
+1. ~~Rewrite history to drop `Ministral-3.Q4_K_S.gguf`~~ ✅ done — see §2 (pre-rewrite bundle kept
+   at `C:\Users\Marvin\AAEmu-mono-pre-filter-repo-20261226.bundle`).
+2. **Blocked:** the two >100 MB `playerbots-data/*.bin` files (§2) must be resolved first; then
+   `git push --force origin main` (all hashes were rewritten) and watch `rust.yml` go green
+   (fmt/clippy/test/coverage/`sc-ratchet` all addressed by `31daf8ce3`). Delete the backup bundle
+   afterwards.
 3. Optional: move the tuned values from shipped `app/Configurations/*.json` into `Config.Local.json`
    and restore guard-test expectations.
 
