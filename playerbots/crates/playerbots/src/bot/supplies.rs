@@ -111,7 +111,7 @@ mod tests {
         assert_eq!(plan(1_000, 1, 100, Some(0)), None);
     }
 
-    fn entries<'a>(table: &'a [(u32, ItemFacts)]) -> Vec<(u32, &'a ItemFacts)> {
+    fn entries(table: &[(u32, ItemFacts)]) -> Vec<(u32, &ItemFacts)> {
         table.iter().map(|(id, f)| (*id, f)).collect()
     }
 
