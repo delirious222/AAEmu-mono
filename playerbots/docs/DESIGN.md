@@ -1381,6 +1381,15 @@ trip. The brain lets an idle goal (rest, wander) go and starts no other goal whi
 a fight or a busy state pauses the buy and freezes its clocks; a give-up backs it off for ten
 minutes.
 
+**Why not raise a baby mount.** The live-game route (a stablehand, a Vita Seed grown into a Vita
+Root, a baby mount raised in a public stable) exists in this build only as data: stablehand NPCs
+exist (e.g. 4630 마구간지기 피셔, who sells the baby Yata 21331 and the growth seed 23635), and the
+server knows SummonMate experience, levels and `ObjMateLevel` quest objectives. The raising loop
+itself is not implemented: the growth fruit 21850 has no vendor sale anywhere, the planting skill
+13139 (씨앗 심기) has no server handler for baby mounts, and the stablehand revive
+(`CSRepairPetItems`) appears only in a comment (`models/item.rs`). A bought baby mount would
+therefore be a dead end, so `vendor_mounts` lists only rideable summon items.
+
 **Tests.** The plan (summon threshold, combat/stop/blocked dismounts, refusals and timeouts, the
 far-mate dismissal, the idle despawn, the ledge rule, the glider grant, the vendor buy: pick,
 walk, buy, landing, pause and timeouts) and the motion (glide
