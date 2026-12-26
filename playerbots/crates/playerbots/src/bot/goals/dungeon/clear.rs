@@ -12,9 +12,12 @@ pub const ARRIVE_M: f32 = 14.0;
 pub const STOP_RADIUS_M: f32 = 6.0;
 /// A stop is done after this long without a hostile around it.
 pub const QUIET_MS: u64 = 3_500;
-/// A stop takes at most this long (walking and fighting) before it is skipped.
+/// A stop that shows no progress for this long is skipped. Fighting counts as progress: every
+/// fight tick restarts the budget, so a long boss fight (one with rests in between) is never
+/// skipped away from, while a stop the party cannot reach still times out.
 pub const STOP_TIMEOUT_MS: u64 = 150_000;
-/// A boss that does not show within this long after the party arrived is missing.
+/// A boss that has not been seen even once within this long after the party arrived is missing.
+/// A boss that showed and was killed ends its stop through the quiet, not as missing.
 pub const BOSS_WAIT_MS: u64 = 10_000;
 /// A member follows the leader when farther away than this ...
 pub const FOLLOW_M: f32 = 12.0;
@@ -117,6 +120,10 @@ pub struct Cursor {
     since_ms: u64,
     arrived_ms: u64,
     quiet_ms: u64,
+    /// The boss of the current stop was in view at least once. Latched across the fight, so a
+    /// boss that showed and was killed ends its stop through the quiet instead of being
+    /// reported missing.
+    boss_seen: bool,
     /// Stops skipped (timeout or missing boss).
     pub skipped: u16,
 }
@@ -127,6 +134,7 @@ impl Cursor {
         self.since_ms = 0;
         self.arrived_ms = 0;
         self.quiet_ms = 0;
+        self.boss_seen = false;
     }
 
     /// One tick against the route of `len` stops.
@@ -138,6 +146,9 @@ impl Cursor {
         if self.since_ms == 0 {
             self.since_ms = now.max(1);
         }
+        if f.boss_in_view {
+            self.boss_seen = true;
+        }
         if now.saturating_sub(self.since_ms) > STOP_TIMEOUT_MS {
             self.skipped += 1;
             self.advance();
@@ -146,23 +157,29 @@ impl Cursor {
         if f.dist > ARRIVE_M {
             self.arrived_ms = 0;
             self.quiet_ms = 0;
-            return if f.hostile_near {
-                StopStep::Fight
-            } else {
-                StopStep::Walk
-            };
+            if f.hostile_near {
+                // (a fight on the way is progress: the stall budget starts over)
+                self.since_ms = now.max(1);
+                return StopStep::Fight;
+            }
+            return StopStep::Walk;
         }
         if self.arrived_ms == 0 {
             self.arrived_ms = now.max(1);
         }
         if f.hostile_near {
             self.quiet_ms = 0;
+            // (a fight is progress: the stall budget starts over, so a long boss fight, with
+            // rests in between, is never skipped away from)
+            self.since_ms = now.max(1);
             return StopStep::Fight;
         }
         if self.quiet_ms == 0 {
             self.quiet_ms = now.max(1);
         }
-        if f.boss_expected && !f.boss_in_view {
+        // (a boss that showed at least once is not missing any more, even once it is dead:
+        // the stop then ends through the quiet below)
+        if f.boss_expected && !self.boss_seen {
             if now.saturating_sub(self.arrived_ms) > BOSS_WAIT_MS {
                 self.skipped += 1;
                 self.advance();
@@ -524,6 +541,48 @@ mod tests {
         );
         assert_eq!(c.step(&boss(5_000, true), 1), StopStep::Hold);
         assert_eq!(c.step(&boss(5_000 + QUIET_MS, true), 1), StopStep::Next);
+    }
+
+    #[test]
+    fn a_boss_that_showed_and_died_ends_its_stop_quiet_not_missing() {
+        let mut c = Cursor::default();
+        let facts = |now_ms: u64, hostile_near: bool, boss_in_view: bool| StopFacts {
+            now_ms,
+            dist: 2.0,
+            hostile_near,
+            boss_expected: true,
+            boss_in_view,
+        };
+        // the boss shows and the party fights it
+        assert_eq!(c.step(&facts(1_000, true, true), 1), StopStep::Fight);
+        // the fight lasts past the old stall budget: every fight tick restarts it
+        let mut t = 1_000;
+        for _ in 0..6 {
+            t += 30_000;
+            assert_eq!(c.step(&facts(t, true, true), 1), StopStep::Fight);
+        }
+        // the boss dies and is gone from view: the stop ends through the quiet, not as a boss
+        // that never showed
+        t += 10_000;
+        assert_eq!(c.step(&facts(t, false, false), 1), StopStep::Hold);
+        assert_eq!(
+            c.step(&facts(t + QUIET_MS, false, false), 1),
+            StopStep::Next
+        );
+        assert_eq!((c.next, c.skipped), (1, 0));
+    }
+
+    #[test]
+    fn fighting_on_the_way_keeps_the_stop_from_timing_out() {
+        let mut c = Cursor::default();
+        assert_eq!(c.step(&at(1_000, 500.0, false), 3), StopStep::Walk);
+        // a pull on the way, well inside the budget: the stall budget starts over
+        assert_eq!(c.step(&at(100_000, 480.0, true), 3), StopStep::Fight);
+        // 140 s of walking after the fight: still within the budget
+        assert_eq!(c.step(&at(240_000, 470.0, false), 3), StopStep::Walk);
+        // 10 s later the budget is spent and the unreachable stop is skipped
+        assert_eq!(c.step(&at(250_001, 460.0, false), 3), StopStep::Skip);
+        assert_eq!((c.next, c.skipped), (1, 1));
     }
 
     #[test]
