@@ -172,6 +172,16 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   the feature lives on the stream server; gimmick joints — client-physics notifications).
   Remainder: typeless → task 7, never-sent → tasks 5/12/15/16/17/18 + recorded verdicts.
   Details: FEATURE-GAP task 20.
+- **Task 21 closed (2026-12-26, items data verdicts — no code change):** probed
+  `D:\ArcheAge 1.2\game\db\compact.sqlite3` + loader code; USED: `item_recipes`, the
+  socket family (all three tables), `item_proc_bindings`, `item_cap_scale_forbids`, the
+  whole `item_conv_*` family (3184 rows, `ItemConversionGameData`), `tagged_items`, the
+  mate pack family, newbie/equip packs, craft-pack rules (`craft_pack_crafts` +
+  `doodad_func_craft_packs`); DROPPED (client-UI mirrors, no server rule): `craft_packs`
+  (name catalog), `merchant_packs` (catalogs ride `merchants`/`merchant_goods`; the siege
+  gate is implemented), `item_dyeings`, `item_open_papers`, the `slave_equip_*` tables;
+  `physical_enchant_abilities` absent from compact (vestigial verdict stands, PORTING
+  3903-3910). Details: FEATURE-GAP task 21.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -355,10 +365,12 @@ keep-mirrored, why added to the code note); task 25's named items all resolved w
 adjacent stale comments flagged. Tasks 19/22/24/25 checked. **Task 20 closed**
 (packet triage — every named family sent-and-closed, verdict-recorded, or won't-fix-
 documented; baseline unchanged, remainder attributed to task 7 + tasks 5/12/15/16/17/18).
+**Task 21 closed** (items data verdicts: per-table USED/DROPPED/vestigial recorded from
+compact.sqlite3 probes + loader code; no code change).
 **Phase 5 is complete.** Every in-scope P1/P2 backlog item is dispositioned (done,
 annotated-open tasks 9/11, or oracle-blocked); of the P3 long tail, the S-batch
-(19/22/24/25) and task 20 (packet triage) are dispositioned — tasks 21/23 stay for a
-future phase. The owner's push
+(19/22/24/25) and tasks 20/21 (packet triage, items data) are dispositioned — task 23
+stays for a future phase. The owner's push
 decision landed the same day (local-only strip + force push — §2 / §4 Phase 0) and CI is
 verified green (§2); the bundle cleanup is done (both bundles deleted 2026-12-26, §2).
 Oracle-blocked

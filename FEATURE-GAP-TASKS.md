@@ -309,7 +309,45 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   `SCAbilityExpChanged`/`SCSkillUpgraded`, scheduled-event started/ended (0x1ec–0x1ed).
   Close each as implemented or documented won't-fix so the 108+73 lists shrink to a
   deliberate remainder (feeds task 4's ratchet).
-- [ ] **21. Items data verdicts** (M): per-table keep/load/ignore decision for
+- [x] **21. Items data verdicts** (M) — dispositioned 2026-12-26 (verified against
+  `D:\ArcheAge 1.2\game\db\compact.sqlite3` (121 MB, probed read-only) + loader code;
+  no code change). USED (loaded + consumed): `item_recipes` 2816 (`craft_learning.rs`
+  `CraftRecipes`; PORTING 8591-8600 skips 49+1 rows; the 1.2 client reads the mapping
+  itself, X2G:14785); socket family `item_sockets` 123 / `item_socket_num_limits` 372 /
+  `item_socket_level_limits` 108 (`data/items.rs:592/601/609`, socketing logic + error
+  codes PORTING 3867-3881); `item_proc_bindings` 51 (`items.rs:969` — a Rust addition,
+  the C# never loaded this table; PORTING 2658); `item_cap_scale_forbids` 1340
+  (`items.rs:999`; client RE `FUN_395ac620`/`FUN_395a72d0`, PORTING 672); the whole
+  `item_conv_*` family — 9 tables, 3184 rows (the task's "~923" counted only
+  ppack_members+rpack_members+products; convs 315 / sets 2 / ppacks 315 / products 305 /
+  reagents 1240 / filters 84 / members 304+304) — loaded as `ItemConversionGameData`
+  (`economy/items_data.rs:1-6/44/156-188`) and consumed by the `item_conversion` effect
+  (`item_effects.rs:1255`); `tagged_items` 1066 (`skills/data/zone_rules.rs:39`;
+  `tagged_skills`/`tagged_buffs` loaded too); the mate pack family `mate_equip_slot_packs`
+  3 / `mate_equip_packs` 8 / `mate_equip_pack_items` 71 / `mate_equip_pack_groups` 191
+  (`mate_equipment_data.rs`; client check `FUN_395ac760` behind FeatureSet bit 78,
+  `mate_equipment.rs:290`); newbie/equip packs `character_equip_packs` 10 /
+  `equip_pack_cloths` 1712 / `equip_pack_weapons` 533 (`character_templates.rs:286/299/324`)
+  + `equip_pack_body_parts` 364 (`npc/data.rs:930`); craft-pack rules `craft_pack_crafts`
+  4130 (`craft_data.rs:151`) + `doodad_func_craft_packs` (`doodad/data.rs:517`).
+  DROPPED (no server rule; client-UI mirrors): `craft_packs` 150 (id+name display catalog
+  only — the rules ride the two loaded tables above); `merchant_packs` 263 (catalogs come
+  from `merchants`/`merchant_goods`, `npc/data.rs:980-984` per the client join
+  strings.txt:13227; the one derived rule — the siege gate for packs 224/225 — is
+  implemented + tested with name-inferred ids, PORTING 6165-6178; name/owner_npc_id/
+  kind_id have no consumer); `item_dyeings` 52 (dyeing consumes `dyeable_items` defaults,
+  `bridges.rs:1781` + `dye_tests`; the per-item colour catalog is client UI);
+  `item_open_papers` 551 (the server's open-paper feature is `doodad_func_open_papers`,
+  loaded at `doodad/data.rs:1043`; the item→page mapping has no consumer — likely a
+  client self-read like `item_recipes`); the slave pack tables `slave_equip_packs` 4 /
+  `slave_equip_slots` 92 / `slave_equipment_equip_slot_packs` 11 (the C# `SlaveGameData`
+  scope excludes them, PORTING 1403; slave equipment is ported at template/packet/state
+  level — PORTING 592/834, M24 7162). VESTIGIAL (already recorded):
+  `physical_enchant_abilities` is absent from compact.sqlite3 (the 86-row/11-NPC figure
+  is the full 1.2 DB; only the one `doodad_func_renew_items` row is here) — PORTING
+  3903-3910 owner verdict: EU 1.2 had regrade only, the C# actions logged. proj-aa12u
+  loader names were not needed: every verdict rests on Rust loader code + PORTING RE
+  citations. Original task text: per-table keep/load/ignore decision for
   `item_recipes` (2 816), `item_conv_*` (~923), socket limits (`item_sockets` +
   `item_socket_num/level_limits`), `item_proc_bindings`, `item_dyeings`,
   `item_open_papers`, `item_cap_scale_forbids`, `tagged_items`, `craft_packs`,
