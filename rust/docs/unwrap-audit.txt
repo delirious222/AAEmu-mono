@@ -1,0 +1,106 @@
+UNWRAP-POLICY AUDIT - non-test .unwrap() census across the Rust workspace
+Written 2026-12-26 for HANDOFF phase 4. Measured on the working tree at 8b005d6eb plus the
+phase 4 edits (no crate source under rust/crates was modified by the audit). Reproduce with:
+
+    python3 rust/tools/unwrap_audit/unwrap_audit.py [--expect] [--src <dir>] [--top N] [--file <f>]
+
+POLICY (AGENTS.md "Rust style highlights", HANDOFF phase 4)
+  No `unwrap()` on client-supplied packets or DB rows; errors as `anyhow::Result` with
+  `.context(..)` at startup, typed errors (error.rs) in library code. Phase 4 asked to
+  prioritise network-input and DB-row paths, hotspot files first, one file at a time.
+
+METHOD
+  rust/tools/unwrap_audit/unwrap_audit.py counts `.unwrap()` (and `.expect(` with --expect)
+  occurrences in NON-TEST code:
+    * files named *_tests.rs / test_support.rs / tests.rs or under a tests/ directory are
+      skipped entirely, as are files pulled in by `#[cfg(test)] mod x;` declarations
+      (e.g. systems/ai/geodata/real_data.rs is `#[cfg(test)]`-gated via geodata/mod.rs);
+    * inside any file, the item after #[cfg(test)] / #[test] / #[tokio::test] /
+      #[async_std::test] is brace-matched out;
+    * comments and string/char literals are blanked first, so doc mentions do not count.
+  Heuristics follow tools/opcode_coverage/sc_usage.py (no macro expansion; attribute macros
+  not understood). 15 unit tests: rust/tools/unwrap_audit/test_unwrap_audit.py.
+  Cross-checked against an independent crude count (per-file unwrap lines before the first
+  test attribute, test files excluded): agreed on every file; the only disagreement was
+  geodata/real_data.rs (crude 3, audit 0) because the crude count ignores the cfg(test)
+  gate on its module declaration.
+
+CORRECTION OF THE HANDOFF FIGURE
+  "~3 145 non-test .unwrap()s in aaemu-game" counted inline test code. Measured: raw lines
+  containing `.unwrap()` anywhere under aaemu-game/src: 8 529 (test files + inline test
+  modules included); NON-TEST occurrences in aaemu-game: 0.
+
+RESULTS (2026-12-26)
+  crate            files  non-test .unwrap()   non-test .expect()
+  aaemu-game         836                    0                 817
+  aaemu-login         36                   39                   6
+  aaemu-commons       30                    1                   3
+  aaemu-physics      189                    2                 180
+
+CLASSIFICATION OF THE 42 NON-GAME SITES (each read individually; no code changes needed)
+  37x Mutex::lock().unwrap() - internal invariant, accepted standard practice (poisoning
+      requires an internal panic first; packet handling is Result-based, so a malformed
+      client packet cannot poison these locks):
+        login network/login.rs        23  (single-line and multi-line lock chains)
+        login controllers/game.rs      6  (mirrors_id / legacy_cookie_warned)
+        login controllers/request.rs   4  (ids)
+        login id_manager.rs            2  (free_ids)
+        login network/internal.rs      2  (game_server)
+  2x login config.rs:548,560 - as_array_mut()/as_object_mut().unwrap() directly guarded by
+      is_array()/is_object() (or a fresh Value::Object assignment one line above). Infallible.
+  1x commons packet_stream.rs:128 - take_array: `take(N)?` already rejects short streams
+      with MarshalError::EndOfStream; the slice->array try_into is length-matched and
+      infallible. Network input is handled by `?`, never by the unwrap.
+  1x physics step.rs:628 - area_off.unwrap() inside the `if let (Some(ao), true) =
+      (area_off, npt >= 2)` branch (step.rs:556): guarded invariant. (The bound `ao` could
+      be reused instead; cosmetic only, left as-is - bit-exact port.)
+  1x physics probe.rs:205 - w[0..9].try_into().unwrap(): length-matched infallible conversion.
+
+VERDICT: zero unwraps on client-supplied packets or DB rows anywhere in the workspace.
+The phase 4 unwrap item is complete as an audit; there is nothing to fix. HANDOFF §5's
+"never .unwrap()/panic on client packets or DB rows" constraint holds in the current tree.
+
+FOLLOW-UP (out of phase 4 scope; owner decision, recorded so it is not lost)
+  `.expect(...)` is the same panic class and was deliberately not counted by default:
+    aaemu-game    817 sites in 156 files - worst: systems/npcs/spawn_manager.rs 45,
+                  systems/economy/inventory.rs 38, systems/social/chat.rs 28,
+                  systems/vehicles/slaves.rs 26, managers/item.rs 23,
+                  systems/instances/tower_def.rs 19, quests (mod/quest_map/spheres) 18 each,
+                  systems/social/expedition.rs 18
+    aaemu-physics 180 sites in 46 files (bit-exact port; many are infallible/invariant,
+                  e.g. buoyancy.rs 17, colliders.rs 13)
+    aaemu-login     6 sites (services/korea.rs 4), aaemu-commons 3
+  Burndown vs policy acceptance is a phase 5-or-later decision; exact census anytime with
+  `unwrap_audit.py --expect`.
+
+TODO/FIXME TRIAGE (same phase 4 item)
+  HANDOFF said "166 in rust/, hotspots ai/collision/move_verify.rs + economy/craft.rs".
+  Measured: 100 marker lines under rust/crates/*/src; 53 more outside src (PORTING.md 25,
+  CLIENT-DB-GAP-AUDIT.md 17, app Data JSON 3, remaining docs) - docs/data markers are
+  deliberately kept. move_verify.rs carries NO TODO/FIXME (stale hotspot claim).
+  Every src marker was read and classified:
+    * ~85 are "TODO (C#)" or quoted C# TODOs: provenance of 1.2 limitations the port
+      mirrors (PORTING.md culture). Accurate; deleting them would lose port documentation.
+      KEPT (examples: c2g.rs phishing/token notes, net/packet.rs crc/counter notes,
+      instant_game.rs "the C# TODO asked for ..." resolution notes, item_effects.rs
+      "C# body is a // TODO stub" notes, quest/doodad/skills notes).
+    * economy/craft.rs:445/462/677/686 "TODO [not] verified": the porter's verification-
+      status shorthand (only file using it; introduced in 7b840f10d). Accurate pending
+      phase 2 live verification, which resolves them. KEPT.
+    * benign misc: test_combat.rs category labels (GM debug command), spawner.rs:615
+      "make this OOP" (cosmetic idea), item_packets.rs:28/76 wire-limit notes
+      ("TODO max count 30" / "max 28"), add_labor.rs:80 optional idea. KEPT.
+  Verdict: no stale TODO found; nothing fixed or removed. The corrected count and the
+  missing move_verify hotspot are recorded in HANDOFF.
+
+PLAYERBOTS CLIPPY (third phase 4 item)
+  `cargo clippy --workspace --all-targets` in playerbots/ reported 8 warnings, all cleaned:
+    6x "package.homepage is redundant with package.repository" - `homepage.workspace = true`
+       removed from all six member manifests (crates/{proto,world,bake,web,llm,playerbots})
+       and the now-dead root `homepage` key from playerbots/Cargo.toml;
+    1x unused dependency `anyhow` in aa-proto (crates/proto/Cargo.toml; 0 references) -
+       dependency line removed, Cargo.lock updated;
+    1x elidable lifetime in the bot/supplies.rs test helper `entries` - elided.
+  Verified: clippy exits 0 under `-D warnings`; `cargo test -p playerbots --lib` 1830 passed.
+  Enforcement: new `playerbots-clippy` job in .github/workflows/rust.yml (ubuntu, pinned
+  toolchain via the repo-root rust-toolchain.toml, `--locked -- -D warnings`).
