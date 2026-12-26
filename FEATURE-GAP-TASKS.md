@@ -185,7 +185,22 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   or prove from proj-aa12u that the 1.2 client never awaits them and delete the types.
   Includes wiring `CSChangeExpeditionSponsor`/`CSUpdateNationalTaxRate` only if a real
   1.2 opcode exists (today `0xfff`, unregistered — verify in proj-aa12u dispatch table).
-- [ ] **15. Economy feedback packets** (M): send `SCCraftFailedPacket` and verify the four
+- [x] **15. Economy feedback packets** (M) — dispositioned 2026-12-26 (mostly landed or
+  mirror-decided; remainder oracle-blocked): `SCItemAcquisition` 0x097 is sent behind
+  `Loot:AnnounceToParty` (default off, WP-IT1; wire-locked + econ data tests),
+  `SCMateEquipmentExpired` 0x127 is defined and sent with the item-timer flow (PORTING 733).
+  The other seven are typed-but-never-sent by design with recorded verdicts: `SCCraftFailed`
+  (the 1.2 C# never sent it — unfixed "TODO needs fixing"; the client resets craft batches on
+  `SCErrorMsg` 148, PORTING 7157/7968-7974), `SCItemTaskNotify` 0x091 (client-only no-op,
+  handler logs and returns, PORTING 8995), `SCCraftItemUnlock` 0x0f5 (server never locks craft
+  materials, PORTING 8996), `SCItemDetailUpdated` 0x093 (in-place detail changes already travel
+  in `SCItemTaskSuccess` update tasks, PORTING 8997), `SCMineAmount` 0x124 (client-only: no Lua
+  listener, no native raiser, no data column, PORTING 8999), `SCMailReceiverOpened` /
+  `SCMailRemoved` (unused in C#, `mail_packets.rs:182/317`), `SCUnitLootingState` 0x0f7
+  (defined + wire-locked, no recorded trigger — capture-pending like ITEM-NOTIFY).
+  Oracle-blocked remainder: the three "TODO not verified" craft error pairs (craft.rs:462
+  material payout, 677 labor fictitious step, 686 bag-space fictitious step) need proj-aa12u;
+  phase 2 resolves them live. Send `SCCraftFailedPacket` and verify the four
   "TODO not verified" craft error pairs against proj-aa12u; add/send
   `SCItemDetailUpdated`, `SCItemAcquisition`, `SCItemTaskNotify`, `SCCraftItemUnlock`,
   `SCMateEquipmentExpired`, `SCMineAmount`, mail live updates

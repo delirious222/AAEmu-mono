@@ -121,8 +121,14 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   owner-run exercised). `buff_unit_modifiers` (17) stays open: loader mechanics recorded
   (PORTING 470-478) but condition semantics (per-cast tag vs passive presence;
   duplicate/value-0 rows; formula insertion point) need the RE oracle — inferred rules
-  would invent semantics. Task 11 stays open; next candidates: task 15
-  `SCCraftFailedPacket`, task 18 verification.
+  would invent semantics. Task 11 stays open.
+- **Phase 5 (2026-12-26, task 15 dispositioned):** economy feedback packets mostly landed or
+  mirror-decided — `SCItemAcquisition` sent (config-gated), `SCMateEquipmentExpired` sent
+  (timer flow); `SCCraftFailed` + six others never-sent by design with PORTING verdicts
+  (C# unused / client-only / no server action / done elsewhere); `SCUnitLootingState`
+  capture-pending, wire-locked. Oracle-blocked remainder: the three "TODO not verified" craft
+  error pairs (craft.rs:462/677/686) need proj-aa12u. Task 15 checked; next: task 18
+  verification, then the owner push decision.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -272,10 +278,20 @@ passive presence; duplicate rows 360/63 + 361/64; value-0 attr-66 rows; damage-f
 insertion point) have no native citation on this machine — implementing inferred rules
 would invent semantics (cf. the pStat decision). Audit line 168 stale for the three landed
 categories. Task 11 stays open.
-**Next content candidates runnable on this machine:** task 15 `SCCraftFailedPacket`
-sender (the four craft-error verifications need the oracle; phase 2 resolves them live),
-task 18 premium-state verification ("appears done — unverified"). Oracle-blocked
-remainders: task 11 `buff_unit_modifiers` semantics, tasks 14/17, P1 5/7/8/10.
+**Task 15 dispositioned (2026-12-26, no code change):** `SCItemAcquisition` (sent behind
+`Loot:AnnounceToParty`) and `SCMateEquipmentExpired` (sent, item timers) landed. The other
+seven are typed-but-never-sent by design with recorded verdicts — `SCCraftFailed` (C# never
+sent it; the client batch reset already works via `SCErrorMsg` 148), `SCItemTaskNotify`
+(client-only no-op), `SCCraftItemUnlock` (nothing to unlock), `SCItemDetailUpdated` (done
+elsewhere via `SCItemTaskSuccess`), `SCMineAmount` (client-only, nothing to send),
+`SCMailReceiverOpened`/`SCMailRemoved` (unused in C#), `SCUnitLootingState` (no recorded
+trigger — capture-pending, wire-locked). Oracle-blocked remainder: the three "TODO not
+verified" craft error pairs (craft.rs:462/677/686) need proj-aa12u; phase 2 resolves them
+live. Task 15 checked.
+**Next content candidate runnable on this machine:** task 18 premium-state verification
+("appears done — unverified"). After that: owner decision → `git push --force origin main`.
+Oracle-blocked remainders: task 11 `buff_unit_modifiers` semantics, task 15 craft-error
+pairs, tasks 14/17, P1 5/7/8/10.
 
 ## 5. Constraints and gotchas
 
