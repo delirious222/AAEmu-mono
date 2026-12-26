@@ -34,8 +34,9 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   `git push --force origin main`. filter-repo also removed the `origin` remote and all remote refs
   as a safety measure; `origin` was re-added and the upstream restored (`bots`/`stsiakal` refs
   untouched).
-- **CI on `origin/main` is red** since 2026-12-13 (rustfmt, clippy `-D warnings`, build & test).
-  Root causes all fixed in unpushed commit `31daf8ce3` (ex-`173fde416`, 36 files): rustfmt reflow
+- **CI on `origin/main` was red** since 2026-12-13 (rustfmt, clippy `-D warnings`, build & test)
+  — **green again as of the 2026-12-26 force push** (Build & Unit Test #4, 14m12s). Root causes
+  fixed in commit `31daf8ce3` (ex-`173fde416`, 36 files; pushed 2026-12-26): rustfmt reflow
   of 12 `sc_packet!` files, 38 `needless_range_loop` fixes (aaemu-physics + aaemu-game), 2
   config-guard tests aligned with the tuned shipped configs, FEATURE-GAP task-4 checkbox.
   Verified locally: `cargo fmt --all --check` clean, `cargo clippy --workspace --all-targets
@@ -60,12 +61,15 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   4774 commits intact, no blob >100 MB anywhere in the repo (reachable + all-objects scans),
   `.git` 240 → 102 MB; safety bundle `C:\Users\Marvin\AAEmu-mono-pre-bin-strip-20261226.bundle`
   (238 MB) kept until the push is verified. HEAD is `36052de51` (ex-`9264b7531`).
-- **✅ Push executed (2026-12-26):** the owner reversed the earlier "leave as-is" choice the
-  same day — strip the paths, keep the files local-only, force push. `git push --force origin
-  main` ran after the strip (the two .bin files never reached GitHub and exceed its 100 MB blob
-  limit); the nested duplicate dir was cleaned up in the same pass. Then watch `rust.yml` go
-  green and delete both bundles (2.1 GiB pre-filter-repo + 238 MB pre-bin-strip) once CI is
-  verified.
+- **✅ Push executed + CI green (2026-12-26):** the owner reversed the earlier "leave as-is"
+  choice the same day — strip the paths, keep the files local-only, force push.
+  `git push --force origin main` ran after the strip (the two .bin files never reached GitHub
+  and exceed its 100 MB blob limit); the nested duplicate dir was cleaned up in the same pass.
+  `origin/main` == local HEAD (`b9ba9135d`), 0/0 ahead/behind. CI on the rewritten history:
+  **Build & Unit Test #4 green** (14m12s — the red-since-2026-12-13 streak is broken), Docker
+  Images #2 green (6m50s), CodeQL #6 still running at verification time (historically green).
+  Remaining cleanup: delete both bundles (2.1 GiB pre-filter-repo + 238 MB pre-bin-strip) —
+  conditions met, pending owner confirmation.
 - **Config hygiene:** tuning was committed into shipped `app/Configurations/*.json` twice, each time
   breaking guard tests that were then realigned. Machine-specific values belong in gitignored
   `Config.Local.json` (see `Docs/wiki/Documentation-Maintenance.md`) — prefer that for future tuning.
@@ -180,8 +184,9 @@ cargo test -p aaemu-physics                              # golden/DLL-oracle tes
 2. ~~Blocked~~ **Resolved 2026-12-26:** the owner chose local-only — the second filter-repo pass
    stripped the two >100 MB `playerbots-data/*.bin` files + the nested duplicate dir (§2); both
    .bin files are back on disk (byte-identical) and gitignored. `git push --force origin main`
-   executed (all hashes were rewritten); watch `rust.yml` go green (fmt/clippy/test/coverage/
-   `sc-ratchet` all addressed by ex-`31daf8ce3`). Delete both backup bundles once CI is verified.
+   executed and **CI is green** (Build & Unit Test #4, 14m12s; Docker Images #2 green; CodeQL #6
+   historically green). Remaining: delete both backup bundles (2.1 GiB + 238 MB) — pending owner
+   confirmation.
 3. Optional: move the tuned values from shipped `app/Configurations/*.json` into `Config.Local.json`
    and restore guard-test expectations.
 
