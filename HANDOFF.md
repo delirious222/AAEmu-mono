@@ -76,6 +76,13 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   on windows-msvc — if the first ubuntu CI run measures lower, refresh the baseline from the
   number the failure message prints). The Windows matrix in clippy/test **already existed** (the
   old "ubuntu-only" note was stale). `cargo deny` deferred.
+- **Phase 4 (code health) audit complete (2026-12-26):** unwrap census via new
+  `rust/tools/unwrap_audit/` + `rust/docs/unwrap-audit.txt`: aaemu-game runtime code has
+  **0** non-test `.unwrap()`s (the old "~3 145" counted inline test code); the 42 sites in
+  login/commons/physics are all accepted-class (mutex/config-guarded/infallible) — zero
+  panics on client or DB input. TODO/FIXME triaged (100 in src, not 166; none stale;
+  `move_verify.rs` has none). playerbots clippy cleaned (8 warnings) + CI-enforced.
+  Details and the `.expect()` follow-up decision: §4 Phase 4.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -99,7 +106,11 @@ cargo test -p aaemu-physics                              # golden/DLL-oracle tes
 - Coverage ratchet: `rust/tools/coverage_ratchet/coverage_ratchet.py` feeds the `coverage` CI job
   (lcov LF/LH totals vs `coverage_baseline.json`, may only grow; refresh deliberately with
   `--update-baseline --measured-on ...`; logic tests: `python -m unittest test_coverage_ratchet`).
-- Playerbots: `cargo test -p playerbots --lib` from `playerbots/` (1830 pass at P6).
+- Playerbots: `cargo test -p playerbots --lib` from `playerbots/` (1830 pass at P6); clippy
+  `-D warnings` is clean and CI-enforced (`playerbots-clippy` job, added 2026-12-26). Note:
+  `cargo fmt --all --check` in `playerbots/` currently fails on pre-existing drift (~15 files,
+  rustfmt 1.100.1 chain/struct reflow; measured 2026-12-26) — CI does not fmt playerbots;
+  reformat deliberately in one commit if a fmt job is ever added.
 
 ## 4. Goals, in priority order
 
@@ -148,12 +159,26 @@ k18 partial and siege-honor k19 (deliberate).
   reports a lower number, refresh the baseline from the failure message and commit it.
 - `cargo deny`: deferred — dependency count does not justify it yet.
 
-### Phase 4 — Code health (targeted, never drive-by)
-- **Unwrap policy audit** in `aaemu-game`: ~3 145 non-test `.unwrap()`s; prioritize network-input
-  and DB-row paths (policy: never panic on those). Hotspot files first, one file at a time.
-- **TODO/FIXME burndown:** 166 in `rust/`; hotspots `ai/collision/move_verify.rs`,
-  `economy/craft.rs`. Triage: fix, or delete stale ones.
-- Clean the pre-existing `playerbots` clippy manifest warnings so `-D warnings` can be enforced there.
+### Phase 4 — Code health — ✅ audit done 2026-12-26 (follow-up: `.expect()` policy decision)
+- **Unwrap policy audit:** done — reproducible census (`rust/tools/unwrap_audit/`, 15 unit
+  tests) + `rust/docs/unwrap-audit.txt`. Result: aaemu-game runtime code has **0** non-test
+  `.unwrap()`s (the "~3 145" figure counted inline `#[cfg(test)]` code; raw lines anywhere in
+  game src: 8 529). The 42 sites in login (39) / commons (1) / physics (2) are all
+  accepted-class: 37× `Mutex::lock().unwrap()`, 2× guarded `as_*_mut().unwrap()` (login
+  config), 2× length-matched infallible `try_into().unwrap()`, 1× guarded `area_off.unwrap()`.
+  **Zero panics on client-supplied packets or DB rows — nothing to fix.** Follow-up (owner
+  decision, out of phase scope): `.expect()` is the same panic class — 817 non-test sites in
+  game (worst: spawn_manager 45, inventory 38, chat 28), 180 in physics, 6 login, 3 commons;
+  exact census with `unwrap_audit.py --expect`.
+- **TODO/FIXME triage:** done — 100 marker lines in `rust/crates/*/src` (the old "166"
+  included docs/JSON; 53 more outside src, deliberately kept). `move_verify.rs` carries none
+  (stale hotspot claim). Every marker read and classified: ~85 are "TODO (C#)" provenance of
+  mirrored 1.2 limitations, craft.rs ×4 are verification-status notes (phase 2 resolves
+  them), rest benign. **No stale TODO found; nothing fixed or removed.**
+- **playerbots clippy:** done — 8 warnings cleaned (6× redundant `homepage`, 1× unused
+  `anyhow` dep in aa-proto, 1× elidable lifetime in a supplies.rs test helper);
+  `cargo clippy --workspace --all-targets -- -D warnings` exits 0; lib tests 1830 pass; new
+  `playerbots-clippy` CI job enforces it (ubuntu, pinned toolchain, `--locked`).
 
 ### Phase 5 — Content P1 (pick by server goals; suggested order)
 Group dungeons (5-person instances) → trade runs → guild hall construction → battle pets →
