@@ -611,9 +611,9 @@ impl Scenario {
             "geominfo {name} type {ty} nprims {} nv {nv} flags {flags:08x} bbox",
             g.primitive_count()
         );
-        for r in 0..3 {
-            for c in 0..3 {
-                s += &hex(b.basis.m[r][c]);
+        for row in &b.basis.m {
+            for &v in row {
+                s += &hex(v);
             }
         }
         let _ = write!(s, " {:08x}", b.oriented as u32);

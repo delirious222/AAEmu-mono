@@ -9,7 +9,9 @@ use crate::opcodes::cs;
 sc_packet!(
     /// `SCDuelChallengedPacket(challengerId)` (sent to the challenged character only; the C#
     /// parameter is misnamed `challengedId`).
-    SCDuelChallengedPacket { challenger_id: u32 } |self, s| {
+    SCDuelChallengedPacket { challenger_id: u32 }
+        | self,
+    s | {
         s.write_u32(self.challenger_id);
     }
 );
@@ -23,7 +25,8 @@ sc_packet!(
         challenger_obj_id: u32,
         challenged_obj_id: u32,
         det: u8,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.challenger_id)
             .write_u32(self.challenged_id)
             .write_bc(self.challenger_obj_id)
@@ -34,26 +37,43 @@ sc_packet!(
 
 sc_packet!(
     /// `SCDuelStartCountdownPacket()` (no body).
-    SCDuelStartCountdownPacket {} |self, s| {}
+    SCDuelStartCountdownPacket {}
+        | self,
+    s | {}
 );
 
 sc_packet!(
     /// `SCDuelStartedPacket(challengerObjId, challengedObjId)`.
-    SCDuelStartedPacket { challenger_obj_id: u32, challenged_obj_id: u32 } |self, s| {
-        s.write_bc(self.challenger_obj_id).write_bc(self.challenged_obj_id);
+    SCDuelStartedPacket {
+        challenger_obj_id: u32,
+        challenged_obj_id: u32
+    } | self,
+    s | {
+        s.write_bc(self.challenger_obj_id)
+            .write_bc(self.challenged_obj_id);
     }
 );
 
 sc_packet!(
     /// `SCDuelStatePacket(challengerObjId, flagObjId)` (flag 0 = the duel ended).
-    SCDuelStatePacket { challenger_obj_id: u32, flag_obj_id: u32 } |self, s| {
-        s.write_bc(self.challenger_obj_id).write_bc(self.flag_obj_id);
+    SCDuelStatePacket {
+        challenger_obj_id: u32,
+        flag_obj_id: u32
+    } | self,
+    s | {
+        s.write_bc(self.challenger_obj_id)
+            .write_bc(self.flag_obj_id);
     }
 );
 
 sc_packet!(
     /// `SCAreaChatBubblePacket(enter, unitObjId, type)`.
-    SCAreaChatBubblePacket { enter: bool, unit_obj_id: u32, bubble_type: u32 } |self, s| {
+    SCAreaChatBubblePacket {
+        enter: bool,
+        unit_obj_id: u32,
+        bubble_type: u32
+    } | self,
+    s | {
         s.write_bool(self.enter)
             .write_bc(self.unit_obj_id)
             .write_u32(self.bubble_type);

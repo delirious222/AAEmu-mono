@@ -15,7 +15,11 @@ use crate::systems::social::expedition::{self, ExpeditionRolePolicy};
 pub const ITEM_TASK_EXPEDITION_CREATION: u8 = 73;
 sc_packet!(
     /// `SCExpeditionDismissedPacket(id, success)`.
-    SCExpeditionDismissedPacket { id: u32, success: bool } |self, s| {
+    SCExpeditionDismissedPacket {
+        id: u32,
+        success: bool
+    } | self,
+    s | {
         s.write_u32(self.id).write_bool(self.success);
     }
 );
@@ -27,7 +31,8 @@ sc_packet!(
         invitor_name: String,
         faction_id: u32,
         faction_name: String,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.invitor_id)
             .write_str(&self.invitor_name)
             .write_u32(self.faction_id)
@@ -37,21 +42,39 @@ sc_packet!(
 
 sc_packet!(
     /// `SCExpeditionOwnerChangedPacket(id, id2, charName)`.
-    SCExpeditionOwnerChangedPacket { id: u32, id2: u32, char_name: String } |self, s| {
-        s.write_u32(self.id).write_u32(self.id2).write_str(&self.char_name);
+    SCExpeditionOwnerChangedPacket {
+        id: u32,
+        id2: u32,
+        char_name: String
+    } | self,
+    s | {
+        s.write_u32(self.id)
+            .write_u32(self.id2)
+            .write_str(&self.char_name);
     }
 );
 
 sc_packet!(
     /// `SCExpeditionRoleChangedPacket(id, role, charName)`.
-    SCExpeditionRoleChangedPacket { id: u32, role: u8, char_name: String } |self, s| {
-        s.write_u32(self.id).write_u8(self.role).write_str(&self.char_name);
+    SCExpeditionRoleChangedPacket {
+        id: u32,
+        role: u8,
+        char_name: String
+    } | self,
+    s | {
+        s.write_u32(self.id)
+            .write_u8(self.role)
+            .write_str(&self.char_name);
     }
 );
 
 sc_packet!(
     /// `SCExpeditionRolePolicyChangedPacket(rolePolicy, success)`.
-    SCExpeditionRolePolicyChangedPacket { policy: ExpeditionRolePolicy, success: bool } |self, s| {
+    SCExpeditionRolePolicyChangedPacket {
+        policy: ExpeditionRolePolicy,
+        success: bool
+    } | self,
+    s | {
         s.write(&self.policy).write_bool(self.success);
     }
 );
@@ -60,12 +83,18 @@ sc_packet!(
     /// `SCExpeditionShowRenameUIPacket()` (empty body; never sent by the 1.2 C#; sent to a guild
     /// leader whose guild may be renamed, see `expedition::rename`). The 1.2 client's only path
     /// to the guild rename dialog (`FUN_391d2310` -> `FUN_392f8db0`).
-    SCExpeditionShowRenameUIPacket {} |self, s| {}
+    SCExpeditionShowRenameUIPacket {}
+        | self,
+    s | {}
 );
 
 sc_packet!(
     /// `SCExpeditionSponsorChangedPacket(faction, success)` (never sent by the 1.2 C#).
-    SCExpeditionSponsorChangedPacket { faction: SystemFaction, success: bool } |self, s| {
+    SCExpeditionSponsorChangedPacket {
+        faction: SystemFaction,
+        success: bool
+    } | self,
+    s | {
         write_system_faction(&self.faction, s);
         s.write_bool(self.success);
     }
@@ -98,7 +127,8 @@ sc_packet!(
         id: u32,
         expedition_id: u32,
         expel: bool,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_bc(self.obj_id)
             .write_u32(self.character_id)
             .write_str(&self.kicker)

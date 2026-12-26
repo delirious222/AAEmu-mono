@@ -11,7 +11,14 @@ use crate::systems::social::nation;
 
 sc_packet!(
     /// `SCUnitFactionChangedPacket(unitId, unitName, id, id2, temp)`.
-    SCUnitFactionChangedPacket { obj_id: u32, unit_name: String, id: u32, id2: u32, temp: bool } |self, s| {
+    SCUnitFactionChangedPacket {
+        obj_id: u32,
+        unit_name: String,
+        id: u32,
+        id2: u32,
+        temp: bool
+    } | self,
+    s | {
         s.write_bc(self.obj_id)
             .write_str(&self.unit_name)
             .write_u32(self.id)
@@ -25,29 +32,49 @@ sc_packet!(
 
 sc_packet!(
     /// `SCFactionDeclareHostileResultPacket(result, id, id2)` (not sent by the 1.2 C#).
-    SCFactionDeclareHostileResultPacket { result: bool, id: u32, id2: u32 } |self, s| {
-        s.write_bool(self.result).write_u32(self.id).write_u32(self.id2);
+    SCFactionDeclareHostileResultPacket {
+        result: bool,
+        id: u32,
+        id2: u32
+    } | self,
+    s | {
+        s.write_bool(self.result)
+            .write_u32(self.id)
+            .write_u32(self.id2);
     }
 );
 
 sc_packet!(
     /// `SCFactionImmigrateInvitePacket(id, id2)` (`FUN_392fe4f0`; `id` = nation faction, `id2` =
     /// the invite nonce, NATION-11).
-    SCFactionImmigrateInvitePacket { id: u32, id2: u32 } |self, s| {
+    SCFactionImmigrateInvitePacket { id: u32, id2: u32 }
+        | self,
+    s | {
         s.write_u32(self.id).write_u32(self.id2);
     }
 );
 
 sc_packet!(
     /// `SCFactionImmigrateInviteResultPacket(id, charName, answer)` (`FUN_392fe5b0`).
-    SCFactionImmigrateInviteResultPacket { id: u32, char_name: String, answer: bool } |self, s| {
-        s.write_u32(self.id).write_str(&self.char_name).write_bool(self.answer);
+    SCFactionImmigrateInviteResultPacket {
+        id: u32,
+        char_name: String,
+        answer: bool
+    } | self,
+    s | {
+        s.write_u32(self.id)
+            .write_str(&self.char_name)
+            .write_bool(self.answer);
     }
 );
 
 sc_packet!(
     /// `SCFactionImmigrateToOriginResultPacket(charName, id)` (`FUN_392fe650`).
-    SCFactionImmigrateToOriginResultPacket { char_name: String, id: u32 } |self, s| {
+    SCFactionImmigrateToOriginResultPacket {
+        char_name: String,
+        id: u32
+    } | self,
+    s | {
         s.write_str(&self.char_name).write_u32(self.id);
     }
 );
@@ -67,7 +94,13 @@ sc_packet!(
     /// `SCFactionKickToOriginResultPacket(tgtName, id, id2, errorMessage)` (`FUN_392fe6c0`).
     /// The client's error slot is 4 bytes wide in the decompiled handler, but its read width is
     /// not visible there; this keeps the C#-derived `i16` (NATION-12).
-    SCFactionKickToOriginResultPacket { tgt_name: String, id: u32, id2: u32, error_message: i16 } |self, s| {
+    SCFactionKickToOriginResultPacket {
+        tgt_name: String,
+        id: u32,
+        id2: u32,
+        error_message: i16
+    } | self,
+    s | {
         s.write_str(&self.tgt_name)
             .write_u32(self.id)
             .write_u32(self.id2)
@@ -77,14 +110,27 @@ sc_packet!(
 
 sc_packet!(
     /// `SCFactionOwnerChangedPacket(id, id2, newOwnerName)` (not sent by the 1.2 C#).
-    SCFactionOwnerChangedPacket { id: u32, id2: u32, new_owner_name: String } |self, s| {
-        s.write_u32(self.id).write_u32(self.id2).write_str(&self.new_owner_name);
+    SCFactionOwnerChangedPacket {
+        id: u32,
+        id2: u32,
+        new_owner_name: String
+    } | self,
+    s | {
+        s.write_u32(self.id)
+            .write_u32(self.id2)
+            .write_str(&self.new_owner_name);
     }
 );
 
 sc_packet!(
     /// `SCFactionRelationExpiredPacket(id, id2, prevState, currState)` (not sent by the 1.2 C#).
-    SCFactionRelationExpiredPacket { id: u32, id2: u32, prev_state: u8, curr_state: u8 } |self, s| {
+    SCFactionRelationExpiredPacket {
+        id: u32,
+        id2: u32,
+        prev_state: u8,
+        curr_state: u8
+    } | self,
+    s | {
         s.write_u32(self.id)
             .write_u32(self.id2)
             .write_u8(self.prev_state)
@@ -96,8 +142,15 @@ sc_packet!(
     /// `SCFactionRenamedPacket(id, name, byGm)`. Never sent by the 1.2 C#; the 1.2 client's
     /// `OnFactionRenamed` updates the cached part and shows the "expedition name ... changed"
     /// notice (`FUN_392fdce0`). `byGm` false also clears `allow_change_name` client-side.
-    SCFactionRenamedPacket { id: u32, name: String, by_gm: bool } |self, s| {
-        s.write_u32(self.id).write_str(&self.name).write_bool(self.by_gm);
+    SCFactionRenamedPacket {
+        id: u32,
+        name: String,
+        by_gm: bool
+    } | self,
+    s | {
+        s.write_u32(self.id)
+            .write_str(&self.name)
+            .write_bool(self.by_gm);
     }
 );
 
@@ -105,8 +158,15 @@ sc_packet!(
     /// `SCFactionRetryRenamePacket(xpdt, errorMessage, name)`. Never sent by the 1.2 C#; the
     /// 1.2 client's `OnFactionRetryRename` re-opens the rename dialog with `name` pre-filled
     /// (`FUN_391e5520`), `xpdt` non-zero selecting the expedition dialog.
-    SCFactionRetryRenamePacket { xpdt: bool, error_message: i16, name: String } |self, s| {
-        s.write_bool(self.xpdt).write_i16(self.error_message).write_str(&self.name);
+    SCFactionRetryRenamePacket {
+        xpdt: bool,
+        error_message: i16,
+        name: String
+    } | self,
+    s | {
+        s.write_bool(self.xpdt)
+            .write_i16(self.error_message)
+            .write_str(&self.name);
     }
 );
 
@@ -115,7 +175,9 @@ sc_packet!(
     /// calls `FUN_392f8e80(0)`, which opens the nation rename dialog only when the player owns
     /// a user faction. Never sent by the 1.2 C#; the production trigger is capture-pending
     /// (RENAME-7).
-    SCNationShowRenameUIPacket {} |self, s| {}
+    SCNationShowRenameUIPacket {}
+        | self,
+    s | {}
 );
 
 sc_packet!(

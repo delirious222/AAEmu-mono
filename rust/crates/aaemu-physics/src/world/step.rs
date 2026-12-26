@@ -389,15 +389,15 @@ impl World {
         }
         // island order: by mass, islands touching statics shifted up by 1.01·max
         let mut mx = if ng > 0 { self.group_mass[0] } else { 0.0 };
-        for i in 1..ng {
-            mx = max_idiom(mx, self.group_mass[i]);
+        for &m in self.group_mass.iter().skip(1).take(ng.saturating_sub(1)) {
+            mx = max_idiom(mx, m);
         }
         let bonus = mx * 1.01;
         for i in 0..ng {
             self.group_mass[i] += self.group_840[i] as f32 * bonus;
         }
-        for i in 0..ng {
-            self.group_840[i] = i as i32;
+        for (i, g) in self.group_840.iter_mut().enumerate().take(ng) {
+            *g = i as i32;
         }
         if ng > 0 {
             sort_groups(

@@ -192,15 +192,21 @@ impl Grid {
         let old = self.thunks.len();
         if old != 0 {
             self.thunks.resize(n, Thunk::default());
-            for i in old..n - 1 {
-                self.thunks[i].w8 = (self.thunks[i].w8 & 0xFFF0_0000) | ((i as u32 + 1) & 0xFFFFF);
+            for (i, th) in self
+                .thunks
+                .iter_mut()
+                .enumerate()
+                .skip(old)
+                .take(n - 1 - old)
+            {
+                th.w8 = (th.w8 & 0xFFF0_0000) | ((i as u32 + 1) & 0xFFFFF);
             }
             self.thunks[n - 1].w8 &= 0xFFF0_0000;
             self.free_thunk = old as u32;
         } else {
             self.thunks = vec![Thunk::default(); n];
-            for i in 0..n - 1 {
-                self.thunks[i].w8 = (self.thunks[i].w8 & 0xFFF0_0000) | ((i as u32 + 1) & 0xFFFFF);
+            for (i, th) in self.thunks.iter_mut().enumerate().take(n - 1) {
+                th.w8 = (th.w8 & 0xFFF0_0000) | ((i as u32 + 1) & 0xFFFFF);
             }
             self.thunks[n - 1].w8 &= 0xFFF0_0000;
             self.thunks[0].w4 &= 0xFFF0_0000;

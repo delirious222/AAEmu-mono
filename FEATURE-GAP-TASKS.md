@@ -40,8 +40,10 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   proj-aa12u) through `ScheduleItemManager` (persistence to `account_schedule_items`
   already works). Done when: timer bar lists the 32 authored items and a claim gives the
   item exactly once per window.
-- [ ] **4. CI ratchet for packet coverage** (S)
-  Land `rust/tools/opcode_coverage/sc_usage.py` counts as a checked baseline
+- [x] **4. CI ratchet for packet coverage** (S) — landed: the `sc-ratchet` job in
+  `.github/workflows/rust.yml` runs `tools/opcode_coverage/sc_usage.py --check` against the
+  checked baseline plus its unittests; it has been green on `main` since 2026-12-13.
+  Originally: land `rust/tools/opcode_coverage/sc_usage.py` counts as a checked baseline
   (today: 108 typeless, 73 never-sent, 340 sent) so the C#-centric PORT-AUDIT's
   "0 missing" can't hide regressions; fail CI when either gap count grows.
 

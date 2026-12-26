@@ -8,21 +8,31 @@ use crate::systems::social::family::{self, FamilyInfo};
 
 sc_packet!(
     /// `SCFamilyCreatedPacket(family)`.
-    SCFamilyCreatedPacket { family: FamilyInfo } |self, s| {
+    SCFamilyCreatedPacket { family: FamilyInfo }
+        | self,
+    s | {
         self.family.write(s);
     }
 );
 
 sc_packet!(
     /// `SCFamilyDescPacket(family)`.
-    SCFamilyDescPacket { family: FamilyInfo } |self, s| {
+    SCFamilyDescPacket { family: FamilyInfo }
+        | self,
+    s | {
         self.family.write(s);
     }
 );
 
 sc_packet!(
     /// `SCFamilyInvitationPacket(invitorId, invitorName, familyId, role)`.
-    SCFamilyInvitationPacket { invitor_id: u32, invitor_name: String, family_id: u32, role: String } |self, s| {
+    SCFamilyInvitationPacket {
+        invitor_id: u32,
+        invitor_name: String,
+        family_id: u32,
+        role: String
+    } | self,
+    s | {
         s.write_u32(self.invitor_id)
             .write_str(&self.invitor_name)
             .write_u32(self.family_id)
@@ -32,7 +42,11 @@ sc_packet!(
 
 sc_packet!(
     /// `SCFamilyMemberAddedPacket(family, addedIndex)`.
-    SCFamilyMemberAddedPacket { family: FamilyInfo, added_index: i32 } |self, s| {
+    SCFamilyMemberAddedPacket {
+        family: FamilyInfo,
+        added_index: i32
+    } | self,
+    s | {
         self.family.write(s);
         s.write_i32(self.added_index);
     }
@@ -40,7 +54,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCFamilyMemberNameChangedPacket(familyId, charId, newName)` (never sent by the 1.2 C#).
-    SCFamilyMemberNameChangedPacket { family_id: u32, char_id: u32, new_name: String } |self, s| {
+    SCFamilyMemberNameChangedPacket {
+        family_id: u32,
+        char_id: u32,
+        new_name: String
+    } | self,
+    s | {
         s.write_u32(self.family_id)
             .write_u32(self.char_id)
             .write_str(&self.new_name);
@@ -49,7 +68,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCFamilyMemberOnlinePacket(familyId, memberId, online)`.
-    SCFamilyMemberOnlinePacket { family_id: u32, member_id: u32, online: bool } |self, s| {
+    SCFamilyMemberOnlinePacket {
+        family_id: u32,
+        member_id: u32,
+        online: bool
+    } | self,
+    s | {
         s.write_u32(self.family_id)
             .write_u32(self.member_id)
             .write_bool(self.online);
@@ -59,7 +83,12 @@ sc_packet!(
 sc_packet!(
     /// `SCFamilyMemberRemovedPacket(familyId, kicked, memberId)` (writes the member id before
     /// the kicked flag).
-    SCFamilyMemberRemovedPacket { family_id: u32, kicked: bool, member_id: u32 } |self, s| {
+    SCFamilyMemberRemovedPacket {
+        family_id: u32,
+        kicked: bool,
+        member_id: u32
+    } | self,
+    s | {
         s.write_u32(self.family_id)
             .write_u32(self.member_id)
             .write_bool(self.kicked);
@@ -68,21 +97,32 @@ sc_packet!(
 
 sc_packet!(
     /// `SCFamilyOwnerChangedPacket(familyId, memberId)`.
-    SCFamilyOwnerChangedPacket { family_id: u32, member_id: u32 } |self, s| {
+    SCFamilyOwnerChangedPacket {
+        family_id: u32,
+        member_id: u32
+    } | self,
+    s | {
         s.write_u32(self.family_id).write_u32(self.member_id);
     }
 );
 
 sc_packet!(
     /// `SCFamilyRemovedPacket(familyId)`.
-    SCFamilyRemovedPacket { family_id: u32 } |self, s| {
+    SCFamilyRemovedPacket { family_id: u32 }
+        | self,
+    s | {
         s.write_u32(self.family_id);
     }
 );
 
 sc_packet!(
     /// `SCFamilyTitleChangedPacket(familyId, memberId, title)`.
-    SCFamilyTitleChangedPacket { family_id: u32, member_id: u32, title: String } |self, s| {
+    SCFamilyTitleChangedPacket {
+        family_id: u32,
+        member_id: u32,
+        title: String
+    } | self,
+    s | {
         s.write_u32(self.family_id)
             .write_u32(self.member_id)
             .write_str(&self.title);
@@ -91,7 +131,13 @@ sc_packet!(
 
 sc_packet!(
     /// `SCFamilyTitlePacket(unitId, role, owner, title)` (never sent by the 1.2 C#).
-    SCFamilyTitlePacket { unit_id: u32, role: u8, owner: String, title: String } |self, s| {
+    SCFamilyTitlePacket {
+        unit_id: u32,
+        role: u8,
+        owner: String,
+        title: String
+    } | self,
+    s | {
         s.write_bc(self.unit_id)
             .write_u8(self.role)
             .write_str(&self.owner)

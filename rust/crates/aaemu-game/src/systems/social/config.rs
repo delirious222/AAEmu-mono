@@ -398,8 +398,9 @@ mod tests {
         let cfg = AppConfig::from_value(merged).expect("bind");
         let e = &cfg.expedition;
         assert_eq!(
+            // The shipped file founds guilds solo: the minimum party size is 1.
             (e.create.cost, e.create.level, e.create.party_member_count),
-            (10000, 5, 5)
+            (10000, 5, 1)
         );
         assert_eq!(e.name_regex, "^[a-zA-Zа-яА-Я ]{3,32}$");
         assert_eq!(e.role_policies.len(), 5);

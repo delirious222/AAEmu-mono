@@ -833,14 +833,13 @@ pub fn unproject_box_box(
                             f64::from(p.dir.z * tf2) + f64::from(bzv),
                         ];
                         let ax = ba.row(i).map(f64::from);
-                        for q in 0..2usize {
-                            let pt = ar.a.pt[q];
+                        for pt in ar.a.pt.iter_mut().take(2) {
                             let dxf = (f64::from(pt.x) - base[0]) as f32;
                             let dyf = (f64::from(pt.y) - base[1]) as f32;
                             let dzf = (f64::from(pt.z) - base[2]) as f32;
                             let dot = (ax[1] * f64::from(dyf) + f64::from(dxf) * ax[0])
                                 + ax[2] * f64::from(dzf);
-                            ar.a.pt[q] = Vec3::new(
+                            *pt = Vec3::new(
                                 (dot * ax[0] + base[0]) as f32,
                                 (ax[1] * dot + base[1]) as f32,
                                 (ax[2] * dot + base[2]) as f32,

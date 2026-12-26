@@ -245,7 +245,8 @@ sc_packet!(
     SCRankRewardMailPacket {
         /// The board the reward belongs to.
         rank_id: u32,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.rank_id);
     }
 );

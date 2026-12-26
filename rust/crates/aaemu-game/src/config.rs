@@ -1958,13 +1958,13 @@ mod tests {
         assert_eq!(cfg.max_concurency_thread_pool, 8);
         assert!(cfg.discord_token.is_none());
         // World.json
-        assert_eq!(cfg.world.motd, "Welcome to AAEmu!");
-        assert_eq!(cfg.world.days_for_tax_payment, 7);
+        assert_eq!(cfg.world.motd, "Bonjour !");
+        assert_eq!(cfg.world.days_for_tax_payment, 9999);
         assert!(cfg.world.geo_data_mode);
         assert_eq!(cfg.world.max_instances, 32);
         assert_eq!(cfg.world.wind_model, WindModelType::Official);
         assert_eq!(cfg.world.exp_loss_rate_at_death, 0.05);
-        assert_eq!(cfg.world.minimum_exp_loss_level, 10);
+        assert_eq!(cfg.world.minimum_exp_loss_level, 1);
         assert_eq!(cfg.world.portal_use_range, 5.0);
         // Dungeons.json
         assert_eq!(cfg.dungeons.auto_team_disband_kick_time, 15);
@@ -2006,8 +2006,8 @@ mod tests {
         assert!(!cfg.feature_set.aa_point);
         assert!(!cfg.feature_set.dwarf_warborn);
         assert!(cfg.feature_set.extra_bits.is_empty());
-        // The shipped file applied to the default profile and stock level caps.
-        assert_eq!(cfg.world.profile, ServerProfile::EuAuroria);
+        // The shipped file applied to the shipped Kr12 profile and stock level caps.
+        assert_eq!(cfg.world.profile, ServerProfile::Kr12);
         let mut fset = crate::data::FeatureSet::initialized(
             cfg.world.profile.player_level_cap(),
             crate::data::experience::MATE_LEVEL_CAP,
@@ -2017,10 +2017,7 @@ mod tests {
             cfg.auroria_claims_enabled(),
             cfg.player_nations_enabled(),
         );
-        assert_eq!(
-            fset.bytes(),
-            &[0x1B, 50, 0x0F, 0x0F, 0xF9, 0x29, 0x33, 0x89, 50, 0x08, 0x1a]
-        );
+        assert_eq!(fset.bytes(), &[91, 55, 15, 15, 249, 41, 51, 137, 50, 8, 26]);
     }
 
     #[test]

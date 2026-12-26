@@ -22,7 +22,12 @@ use crate::systems::social::dominion::{
 sc_packet!(
     /// `SCDominionDataPacket(dominionData, newlyDeclared, finalDataByRequest)` (sent by the
     /// `DeclareDominion` special effect).
-    SCDominionDataPacket { dominion: DominionData, newly_declared: bool, final_data_by_request: bool } |self, s| {
+    SCDominionDataPacket {
+        dominion: DominionData,
+        newly_declared: bool,
+        final_data_by_request: bool
+    } | self,
+    s | {
         s.write(&self.dominion)
             .write_bool(self.newly_declared)
             .write_bool(self.final_data_by_request);
@@ -51,31 +56,53 @@ sc_packet!(
 
 sc_packet!(
     /// Native 1.2 Deserialize 0x397B48C0: declaration of the offense expedition/team.
-    SCSiegeDeclaredPacket { id: u16, offense: DominionUnkData } |self, s| {
+    SCSiegeDeclaredPacket {
+        id: u16,
+        offense: DominionUnkData
+    } | self,
+    s | {
         s.write_u16(self.id).write(&self.offense);
     }
 );
 
 sc_packet!(
     /// Native 1.2 Deserialize 0x397B48F0. The client sets defender.limit to defender.nr.
-    SCSiegeReinforcePacket { id: u16 } |self, s| {
+    SCSiegeReinforcePacket { id: u16 }
+        | self,
+    s | {
         s.write_u16(self.id);
     }
 );
 
 sc_packet!(
     /// Native 1.2 Deserialize 0x397B4910. Names are resolved through CSRequestCharBrief.
-    SCSiegeMemberPacket { id: u16, expedition_id: u32, character_id: u32, added: bool } |self, s| {
-        s.write_u16(self.id).write_u32(self.expedition_id)
-            .write_u32(self.character_id).write_bool(self.added);
+    SCSiegeMemberPacket {
+        id: u16,
+        expedition_id: u32,
+        character_id: u32,
+        added: bool
+    } | self,
+    s | {
+        s.write_u16(self.id)
+            .write_u32(self.expedition_id)
+            .write_u32(self.character_id)
+            .write_bool(self.added);
     }
 );
 
 sc_packet!(
     /// Native 1.2 Deserialize 0x397B4970: seven tower-alert indices (0..6). A character-zero
     /// alert omits the name entirely; otherwise this uses the native CharBrief name encoding.
-    SCSiegeAlertPacket { id: u16, alert: u8, character_id: u32, name: String } |self, s| {
-        s.write_u16(self.id).write_u8(self.alert).write_u32(self.character_id);
+    SCSiegeAlertPacket {
+        id: u16,
+        alert: u8,
+        character_id: u32,
+        name: String
+    } | self,
+    s | {
+        s.write_u16(self.id)
+            .write_u8(self.alert)
+            .write_u32(self.character_id);
         if self.character_id != 0 {
             s.write_str(&self.name);
         }
@@ -85,7 +112,9 @@ sc_packet!(
 sc_packet!(
     /// Native 1.2 `OnDominionDeleted` (opcode 0x01e). Deserializer `FUN_397b79f0` reads the
     /// zone group; the client drops its cached dominion record and fires the deleted alarm.
-    SCDominionDeletedPacket { id: u16 } |self, s| {
+    SCDominionDeletedPacket { id: u16 }
+        | self,
+    s | {
         s.write_u16(self.id);
     }
 );
@@ -93,7 +122,13 @@ sc_packet!(
 sc_packet!(
     /// Native 1.2: zone group, new expedition, reign-start Unix seconds and the
     /// announcement choice (`true` = bestowed, `false` = declared).
-    SCDominionOwnerChangedPacket { id: u16, unk_id: u32, rst: u64, bestowed: bool } |self, s| {
+    SCDominionOwnerChangedPacket {
+        id: u16,
+        unk_id: u32,
+        rst: u64,
+        bestowed: bool
+    } | self,
+    s | {
         s.write_u16(self.id)
             .write_u32(self.unk_id)
             .write_u64(self.rst)
@@ -105,7 +140,12 @@ sc_packet!(
     /// Native 1.2 `OnDominionTaxBalanced` (opcode 0x023). Deserializer `FUN_397b7b60` reads the
     /// zone group, the peace-fund money and the peace-fund AA points; the client clears its
     /// cached current house/hunt tax and stores the two peace values.
-    SCDominionTaxBalancedPacket { id: u16, peace_tax_money: i32, peace_tax_aa_point: i32 } |self, s| {
+    SCDominionTaxBalancedPacket {
+        id: u16,
+        peace_tax_money: i32,
+        peace_tax_aa_point: i32
+    } | self,
+    s | {
         s.write_u16(self.id)
             .write_i32(self.peace_tax_money)
             .write_i32(self.peace_tax_aa_point);
@@ -159,7 +199,11 @@ impl Marshal for SCDominionNonPvPStoppedPacket {
 
 sc_packet!(
     /// `SCDominionTaxRatePacket(id, taxRate)` (not sent by the 1.2 C#).
-    SCDominionTaxRatePacket { id: u16, tax_rate: i32 } |self, s| {
+    SCDominionTaxRatePacket {
+        id: u16,
+        tax_rate: i32
+    } | self,
+    s | {
         s.write_u16(self.id).write_i32(self.tax_rate);
     }
 );
@@ -175,7 +219,8 @@ sc_packet!(
         x: f32,
         y: f32,
         z: f32
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u16(self.id)
             .write_i64(self.national_monument_db_id)
             .write_i64(convert_coord_to_long(self.x))
@@ -231,7 +276,12 @@ sc_packet!(
     /// `SCCharacterRenamedPacket(characterId, oldName, newName)` (not sent by the 1.2 C#).
     /// Client serializer `FUN_397b7820`; handler `FUN_391df6e0`. Sent by
     /// `systems::services::character_rename` on a GM rename.
-    SCCharacterRenamedPacket { character_id: u32, old_name: String, new_name: String } |self, s| {
+    SCCharacterRenamedPacket {
+        character_id: u32,
+        old_name: String,
+        new_name: String
+    } | self,
+    s | {
         s.write_u32(self.character_id)
             .write_str(&self.old_name)
             .write_str(&self.new_name);
@@ -240,14 +290,22 @@ sc_packet!(
 
 sc_packet!(
     /// `SCUnitNameChangedPacket(objId, name)` (house / mate renames).
-    SCUnitNameChangedPacket { obj_id: u32, name: String } |self, s| {
+    SCUnitNameChangedPacket {
+        obj_id: u32,
+        name: String
+    } | self,
+    s | {
         s.write_bc(self.obj_id).write_str(&self.name);
     }
 );
 
 sc_packet!(
     /// `SCHouseOwnerNameChangedPacket(tl, newName)` (not sent by the 1.2 C#).
-    SCHouseOwnerNameChangedPacket { tl: u16, new_name: String } |self, s| {
+    SCHouseOwnerNameChangedPacket {
+        tl: u16,
+        new_name: String
+    } | self,
+    s | {
         s.write_u16(self.tl).write_str(&self.new_name);
     }
 );
@@ -258,8 +316,17 @@ sc_packet!(
     /// `SCChatBubblePacket(bc, kind1, kind2, type, text)`: a bubble above a unit; `kind1` is the
     /// bubble style (1 normal, 2 think, 4 no bubble), `kind2` 1 = `text`, otherwise `type`
     /// (bubble id). Sent by the `BubbleEffect` skill effect.
-    SCChatBubblePacket { obj_id: u32, kind1: u8, kind2: u8, bubble_type: u32, text: String } |self, s| {
-        s.write_bc(self.obj_id).write_u8(self.kind1).write_u8(self.kind2);
+    SCChatBubblePacket {
+        obj_id: u32,
+        kind1: u8,
+        kind2: u8,
+        bubble_type: u32,
+        text: String
+    } | self,
+    s | {
+        s.write_bc(self.obj_id)
+            .write_u8(self.kind1)
+            .write_u8(self.kind2);
         if self.kind2 != 1 {
             s.write_u32(self.bubble_type);
         } else {
@@ -310,7 +377,12 @@ sc_packet!(
 sc_packet!(
     /// `SCSpamReportedPacket(mailId, isUnreadMailCountModified, count)` (not sent by the 1.2
     /// C#).
-    SCSpamReportedPacket { mail_id: i64, is_unread_mail_count_modified: bool, count: CountUnreadMail } |self, s| {
+    SCSpamReportedPacket {
+        mail_id: i64,
+        is_unread_mail_count_modified: bool,
+        count: CountUnreadMail
+    } | self,
+    s | {
         s.write_i64(self.mail_id)
             .write_bool(self.is_unread_mail_count_modified)
             .write(&self.count);
@@ -333,7 +405,11 @@ sc_packet!(
 
 sc_packet!(
     /// `SCAchievementChangedPacket(id, amount)`.
-    SCAchievementChangedPacket { id: u32, amount: i32 } |self, s| {
+    SCAchievementChangedPacket {
+        id: u32,
+        amount: i32
+    } | self,
+    s | {
         s.write_u32(self.id).write_i32(self.amount);
     }
 );
@@ -357,7 +433,11 @@ impl SCAchievementCompletedPacket {
 
 sc_packet!(
     /// `SCAchievementItemSentPacket(id, byMail)`.
-    SCAchievementItemSentPacket { id: u32, by_mail: bool } |self, s| {
+    SCAchievementItemSentPacket {
+        id: u32,
+        by_mail: bool
+    } | self,
+    s | {
         s.write_u32(self.id).write_bool(self.by_mail);
     }
 );
@@ -417,7 +497,9 @@ sc_packet!(
     /// `SCInvitationCanceled(kind)`: closes the invitee's popup of the popup type the kind maps
     /// to. Reader `FUN_397b8490` takes exactly one `u8`; handler `FUN_391d6930` ->
     /// `FUN_39182930`. See [`invitation_canceled_kind`] for the mapping and the evidence.
-    SCInvitationCanceledPacket { kind: u8 } |self, s| {
+    SCInvitationCanceledPacket { kind: u8 }
+        | self,
+    s | {
         s.write_u8(self.kind);
     }
 );

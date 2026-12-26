@@ -352,8 +352,7 @@ pub fn auto_suspension(w: &mut World, e: EntIdx) {
     if nw > 0 {
         let v38 = ((v115 * r[7] + v33) + v36) * 0.0;
         let (v40, v41) = (v34, v37);
-        for i in 0..nw as usize {
-            let wh = &mut d.wheels[i];
+        for wh in d.wheels.iter_mut().take(nw as usize) {
             let v42 = wh.pivot.y;
             let v43 = wh.pivot.x;
             let dx = v43 - off.x;
@@ -363,8 +362,8 @@ pub fn auto_suspension(w: &mut World, e: EntIdx) {
             wh.mass_share = 1.0 / ((a - bb2) + minv);
         }
     }
-    for i in 0..nw.max(0) as usize {
-        d.wheels[i].partner = -1;
+    for wh in d.wheels.iter_mut().take(nw.max(0) as usize) {
+        wh.partner = -1;
     }
     let mut i = 0i32;
     while i + 1 < nw {
@@ -395,8 +394,7 @@ pub fn auto_suspension(w: &mut World, e: EntIdx) {
     let v60 = v104.y;
     let mut sum = [0.0f32; 2];
     let mut cnt = [0i32; 2];
-    for i in 0..nw.max(0) as usize {
-        let wh = &d.wheels[i];
+    for wh in d.wheels.iter().take(nw.max(0) as usize) {
         if wh.axle >= 0 {
             let v = wh.pivot.y - v60;
             let k = (v.to_bits() >> 31) as usize;
@@ -405,8 +403,7 @@ pub fn auto_suspension(w: &mut World, e: EntIdx) {
         }
     }
     if sum[0] - sum[1] <= 0.0 || cnt[0] * cnt[1] <= 0 {
-        for i in 0..nw.max(0) as usize {
-            let wh = &mut d.wheels[i];
+        for wh in d.wheels.iter_mut().take(nw.max(0) as usize) {
             wh.k = -(wh.mass_share * gz);
         }
     } else {
@@ -415,13 +412,11 @@ pub fn auto_suspension(w: &mut World, e: EntIdx) {
         let k0 = v81 / ((cnt[1] as f32 * sum[0]) - (cnt[0] as f32 * sum[1]));
         let k1 = ((-v82) - (cnt[0] as f32 * k0)) / cnt[1] as f32;
         let ks = [k0, k1];
-        for i in 0..nw.max(0) as usize {
-            let wh = &mut d.wheels[i];
+        for wh in d.wheels.iter_mut().take(nw.max(0) as usize) {
             wh.k = ks[((wh.pivot.y - v60).to_bits() >> 31) as usize];
         }
     }
-    for i in 0..nw.max(0) as usize {
-        let wh = &mut d.wheels[i];
+    for wh in d.wheels.iter_mut().take(nw.max(0) as usize) {
         if wh.len_max <= 0.0 {
             wh.k = 0.0;
             wh.c = 0.0;

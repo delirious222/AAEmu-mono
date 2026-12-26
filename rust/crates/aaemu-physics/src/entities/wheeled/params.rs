@@ -614,8 +614,8 @@ fn status_vehicle(w: &mut World, e: EntIdx, buf: &mut [u8]) -> i32 {
     wr_f32(buf, 32, body.z);
     wr_i32(buf, 36, 0);
     let mut n = 0;
-    for i in 0..nw.max(0) as usize {
-        n += i32::from(d.wheels[i].flags & wflags::CONTACT != 0);
+    for wh in d.wheels.iter().take(nw.max(0) as usize) {
+        n += i32::from(wh.flags & wflags::CONTACT != 0);
         wr_i32(buf, 36, n);
     }
     wr_f32(buf, 44, (f64::from(d.w_engine) * W2RPM) as f32);
@@ -772,8 +772,8 @@ fn status_abilities(w: &mut World, e: EntIdx, buf: &mut [u8]) -> i32 {
         // wheel on the inner side of the turn; a side without such a wheel keeps the caller's
         // uninitialised stack in the binary (the port uses zero)
         let mut side = [[0.0f32; 3]; 2];
-        for i in 0..nw.max(0) as usize {
-            let p = d.wheels[i].pivot;
+        for wh in d.wheels.iter().take(nw.max(0) as usize) {
+            let p = wh.pivot;
             if (p.x - v91) * steer > 0.0 {
                 let k = ((v90 - p.y).to_bits() >> 31) as usize;
                 side[k] = [p.x, p.y, p.z];
@@ -794,8 +794,8 @@ fn status_abilities(w: &mut World, e: EntIdx, buf: &mut [u8]) -> i32 {
         wr_f32(buf, 16, r.z + pos.z);
     }
     let mut v122 = 0;
-    for i in 0..nw.max(0) as usize {
-        v122 += (d.wheels[i].flags & 1) as i32;
+    for wh in d.wheels.iter().take(nw.max(0) as usize) {
+        v122 += (wh.flags & 1) as i32;
     }
     if v122 <= 0 {
         wr_f32(buf, 20, 0.0);
@@ -877,8 +877,7 @@ pub fn action(w: &mut World, e: EntIdx, buf: &mut [u8], ts: i32) -> i32 {
     if ty == 4 {
         let nw = n_wheels(w, e);
         let d = wm(w, e);
-        for i in 0..nw.max(0) as usize {
-            let wh = &mut d.wheels[i];
+        for wh in d.wheels.iter_mut().take(nw.max(0) as usize) {
             wh.w = 0.0;
             wh.f216 = 0.0;
             wh.brake_torque = 0.0;

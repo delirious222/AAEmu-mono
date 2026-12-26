@@ -388,8 +388,8 @@ pub fn mesh_register_intersection(
     c.border_closed = last_ret >> 1;
     ctx.arena.w16ec8 = u64::from((cnt0 + count) as u32);
     // 3. normal
-    for k in 0..3 {
-        st.nsum[1][k] = -st.nsum[1][k];
+    for v in st.nsum[1].iter_mut() {
+        *v = -*v;
     }
     let pick = if (st.ncnt[0] < st.ncnt[1] && st.ncnt[0] != 0) || st.ncnt[1] == 0 {
         st.nsum[0]

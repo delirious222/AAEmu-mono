@@ -457,8 +457,8 @@ fn sync_in(s: &ThreadScratch, ca: &mut CallerArena) {
     if ca.border_pts.len() < nbu {
         ca.border_pts.resize(nbu, Vec3::ZERO);
     }
-    for k in 0..nbu {
-        ca.border_pts[k] = s.rd_v(i64::from(BORDER) + 12 * k as i64);
+    for (k, pt) in ca.border_pts.iter_mut().enumerate().take(nbu) {
+        *pt = s.rd_v(i64::from(BORDER) + 12 * k as i64);
     }
 }
 

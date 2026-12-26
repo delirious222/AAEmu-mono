@@ -183,11 +183,11 @@ impl TriMesh {
                 m.tree.mark_used_triangle(nb, m.state, m.arena);
             }
         };
-        for e in 0..3 {
-            let nb = self.topology[t as usize][e];
-            if nb >= 0 && !tbit[nb as usize] && coplanar(nb) {
+        let row = self.topology[t as usize];
+        for (e, nb) in row.iter().enumerate() {
+            if *nb >= 0 && !tbit[*nb as usize] && coplanar(*nb) {
                 enqueue(
-                    nb, t, e as i32, &mut tbit, &mut q, &mut head, &mut qn, &mut mark,
+                    *nb, t, e as i32, &mut tbit, &mut q, &mut head, &mut qn, &mut mark,
                 );
             }
         }

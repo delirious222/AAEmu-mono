@@ -28,8 +28,13 @@ pub use crate::systems::skills::packets_special::{
 
 sc_packet!(
     /// `SCAskImprisonOrTrialPacket(crimeValue, jailMinutes)`.
-    SCAskImprisonOrTrialPacket { crime_value: u32, jail_minutes: i32 }
-    |self, s| { s.write_u32(self.crime_value).write_i32(self.jail_minutes); }
+    SCAskImprisonOrTrialPacket {
+        crime_value: u32,
+        jail_minutes: i32
+    } | self,
+    s | {
+        s.write_u32(self.crime_value).write_i32(self.jail_minutes);
+    }
 );
 
 sc_packet!(
@@ -41,8 +46,8 @@ sc_packet!(
         suspect_id: u32,
         sheriff_name: String,
         suspect_name: String
-    }
-    |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.sheriff_id)
             .write_u32(self.suspect_id)
             .write_str(&self.sheriff_name)
@@ -99,20 +104,35 @@ sc_packet!(
 
 sc_packet!(
     /// `SCChangeJuryOKCountPacket(count, total)` (opcode `SCChangeJuryOkCountPacket`).
-    SCChangeJuryOkCountPacket { count: i32, total: i32 }
-    |self, s| { s.write_i32(self.count).write_i32(self.total); }
+    SCChangeJuryOkCountPacket {
+        count: i32,
+        total: i32
+    } | self,
+    s | {
+        s.write_i32(self.count).write_i32(self.total);
+    }
 );
 
 sc_packet!(
     /// `SCChangeJuryVerdictCountPacket(count, total)`.
-    SCChangeJuryVerdictCountPacket { count: i32, total: i32 }
-    |self, s| { s.write_i32(self.count).write_i32(self.total); }
+    SCChangeJuryVerdictCountPacket {
+        count: i32,
+        total: i32
+    } | self,
+    s | {
+        s.write_i32(self.count).write_i32(self.total);
+    }
 );
 
 sc_packet!(
     /// `SCChangeTrialStatePacket(trialId, state, curJury, remainTime)`.
-    SCChangeTrialStatePacket { trial_id: u32, state: u8, cur_jury: i32, remain_time: u32 }
-    |self, s| {
+    SCChangeTrialStatePacket {
+        trial_id: u32,
+        state: u8,
+        cur_jury: i32,
+        remain_time: u32
+    } | self,
+    s | {
         s.write_u32(self.trial_id)
             .write_u8(self.state)
             .write_i32(self.cur_jury)
@@ -122,8 +142,13 @@ sc_packet!(
 
 sc_packet!(
     /// `SCCrimeChangedPacket(points, crimePoints, infamyPoints, crimeState)`.
-    SCCrimeChangedPacket { points: i32, crime_points: i16, infamy_points: i32, crime_state: i16 }
-    |self, s| {
+    SCCrimeChangedPacket {
+        points: i32,
+        crime_points: i16,
+        infamy_points: i32,
+        crime_state: i16
+    } | self,
+    s | {
         s.write_i32(self.points)
             .write_i16(self.crime_points)
             .write_i32(self.infamy_points)
@@ -142,8 +167,8 @@ sc_packet!(
         trial_id: u32,
         sentence_time_ms: i32,
         judge_id: u32,
-    }
-    |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.defendant_id)
             .write_str(&self.defendant_name)
             .write_u8(self.defendant_race)
@@ -235,8 +260,12 @@ sc_packet!(
 sc_packet!(
     /// `SCCriminalArrestedPacket(criminalObjId, criminal, arrestor)`. The 1.2 client's reader
     /// (x2game 397b6870) takes the obj id as a 3-byte bc before the two names.
-    SCCriminalArrestedPacket { criminal_obj_id: u32, criminal: String, arrestor: String }
-    |self, s| {
+    SCCriminalArrestedPacket {
+        criminal_obj_id: u32,
+        criminal: String,
+        arrestor: String
+    } | self,
+    s | {
         s.write_bc(self.criminal_obj_id)
             .write_str(&self.criminal)
             .write_str(&self.arrestor);
@@ -245,14 +274,24 @@ sc_packet!(
 
 sc_packet!(
     /// `SCInviteJuryPacket(defendantName, trial)`.
-    SCInviteJuryPacket { defendant_name: String, trial: u32 }
-    |self, s| { s.write_str(&self.defendant_name).write_u32(self.trial); }
+    SCInviteJuryPacket {
+        defendant_name: String,
+        trial: u32
+    } | self,
+    s | {
+        s.write_str(&self.defendant_name).write_u32(self.trial);
+    }
 );
 
 sc_packet!(
     /// `SCJuryBeSeatedPacket(isWest, trial, court, juryNumber)`.
-    SCJuryBeSeatedPacket { is_west: bool, trial: u32, court: i32, jury_number: i32 }
-    |self, s| {
+    SCJuryBeSeatedPacket {
+        is_west: bool,
+        trial: u32,
+        court: i32,
+        jury_number: i32
+    } | self,
+    s | {
         s.write_bool(self.is_west)
             .write_u32(self.trial)
             .write_i32(self.court)
@@ -263,13 +302,20 @@ sc_packet!(
 sc_packet!(
     /// `SCJuryPointChangedPacket(juryPoint)`.
     SCJuryPointChangedPacket { jury_point: i32 }
-    |self, s| { s.write_i32(self.jury_point); }
+        | self,
+    s | {
+        s.write_i32(self.jury_point);
+    }
 );
 
 sc_packet!(
     /// `SCJuryWaitStatusPacket(count, total, sentenceTimeInMs)`.
-    SCJuryWaitStatusPacket { count: i32, total: i32, sentence_time_ms: i32 }
-    |self, s| {
+    SCJuryWaitStatusPacket {
+        count: i32,
+        total: i32,
+        sentence_time_ms: i32
+    } | self,
+    s | {
         s.write_i32(self.count)
             .write_i32(self.total)
             .write_i32(self.sentence_time_ms);
@@ -278,20 +324,30 @@ sc_packet!(
 
 sc_packet!(
     /// `SCJuryWaitingNumberPacket(waitingNumber)`.
-    SCJuryWaitingNumberPacket { waiting_number: i32 }
-    |self, s| { s.write_i32(self.waiting_number); }
+    SCJuryWaitingNumberPacket {
+        waiting_number: i32
+    } | self,
+    s | {
+        s.write_i32(self.waiting_number);
+    }
 );
 
 sc_packet!(
     /// `SCRulingClosedPacket()` (empty).
     SCRulingClosedPacket {}
-    |self, s| {}
+        | self,
+    s | {}
 );
 
 sc_packet!(
     /// `SCRulingStatusPacket(count, total, sentenceType, sentenceTime)`.
-    SCRulingStatusPacket { count: i32, total: i32, sentence_type: u8, sentence_time: i32 }
-    |self, s| {
+    SCRulingStatusPacket {
+        count: i32,
+        total: i32,
+        sentence_type: u8,
+        sentence_time: i32
+    } | self,
+    s | {
         s.write_i32(self.count)
             .write_i32(self.total)
             .write_u8(self.sentence_type)
@@ -302,13 +358,20 @@ sc_packet!(
 sc_packet!(
     /// `SCSummonDefendantPacket(trial)`.
     SCSummonDefendantPacket { trial: u32 }
-    |self, s| { s.write_u32(self.trial); }
+        | self,
+    s | {
+        s.write_u32(self.trial);
+    }
 );
 
 sc_packet!(
     /// `SCSummonJuryPacket(trial, court, juryNumber)`.
-    SCSummonJuryPacket { trial: u32, court: u32, jury_number: i32 }
-    |self, s| {
+    SCSummonJuryPacket {
+        trial: u32,
+        court: u32,
+        jury_number: i32
+    } | self,
+    s | {
         s.write_u32(self.trial)
             .write_u32(self.court)
             .write_i32(self.jury_number);
@@ -317,8 +380,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCSuspectGoingBotTrial(type, type2, kicked)`.
-    SCSuspectGoingBotTrial { kind: u32, kind2: u32, kicked: bool }
-    |self, s| {
+    SCSuspectGoingBotTrial {
+        kind: u32,
+        kind2: u32,
+        kicked: bool
+    } | self,
+    s | {
         s.write_u32(self.kind)
             .write_u32(self.kind2)
             .write_bool(self.kicked);
@@ -335,8 +402,12 @@ pub mod teleport_reason {
 
 sc_packet!(
     /// `SCTrialAudienceJoinedPacket(trialId, bc, audienceName)`.
-    SCTrialAudienceJoinedPacket { trial_id: u32, bc: u32, audience_name: String }
-    |self, s| {
+    SCTrialAudienceJoinedPacket {
+        trial_id: u32,
+        bc: u32,
+        audience_name: String
+    } | self,
+    s | {
         s.write_u32(self.trial_id)
             .write_bc(self.bc)
             .write_str(&self.audience_name);
@@ -345,14 +416,22 @@ sc_packet!(
 
 sc_packet!(
     /// `SCTrialAudienceLeftPacket(bc, audienceName)`.
-    SCTrialAudienceLeftPacket { bc: u32, audience_name: String }
-    |self, s| { s.write_bc(self.bc).write_str(&self.audience_name); }
+    SCTrialAudienceLeftPacket {
+        bc: u32,
+        audience_name: String
+    } | self,
+    s | {
+        s.write_bc(self.bc).write_str(&self.audience_name);
+    }
 );
 
 sc_packet!(
     /// `SCTrialCanceledPacket(trialId)`.
     SCTrialCanceledPacket { trial_id: u32 }
-    |self, s| { s.write_u32(self.trial_id); }
+        | self,
+    s | {
+        s.write_u32(self.trial_id);
+    }
 );
 
 sc_packet!(
@@ -370,8 +449,8 @@ sc_packet!(
         cur: i32,
         crime_record_count: i32,
         bot_report: i32,
-    }
-    |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.player_id)
             .write_i32(self.crime_point)
             .write_i32(self.arrest)
@@ -388,15 +467,25 @@ sc_packet!(
 
 sc_packet!(
     /// `SCTrialWaitStatusPacket(order, sentenceTimeInMs)`.
-    SCTrialWaitStatusPacket { order: u32, sentence_time_ms: i32 }
-    |self, s| { s.write_u32(self.order).write_i32(self.sentence_time_ms); }
+    SCTrialWaitStatusPacket {
+        order: u32,
+        sentence_time_ms: i32
+    } | self,
+    s | {
+        s.write_u32(self.order).write_i32(self.sentence_time_ms);
+    }
 );
 
 sc_packet!(
     /// `SCUnitBountyMoneyPacket(objId, moneyAmount)`. Serializer `FUN_397b3b50` (constructor
     /// `dll.c:375748`): `bc objId ; i64 moneyAmount`; the client handler is `FUN_391d6680`.
-    SCUnitBountyMoneyPacket { obj_id: u32, money_amount: i64 }
-    |self, s| { s.write_bc(self.obj_id).write_i64(self.money_amount); }
+    SCUnitBountyMoneyPacket {
+        obj_id: u32,
+        money_amount: i64
+    } | self,
+    s | {
+        s.write_bc(self.obj_id).write_i64(self.money_amount);
+    }
 );
 
 // The three bounty placement / payout packets below have no C# packet class (the 1.2 opcodes
@@ -408,8 +497,13 @@ sc_packet!(
     /// `SCSetBountyPermittedPacket(type, name, moneyAmount, allowed)`: whether the client may
     /// place the bounty (`allowed == false` makes it show error 584). Reader `0x397c6fc0`:
     /// `u32`, name (128-byte buffer), mandatory `i64`, `u8`.
-    SCSetBountyPermittedPacket { target_id: u32, name: String, money_amount: i64, allowed: bool }
-    |self, s| {
+    SCSetBountyPermittedPacket {
+        target_id: u32,
+        name: String,
+        money_amount: i64,
+        allowed: bool
+    } | self,
+    s | {
         s.write_u32(self.target_id);
         write_bounty_name(s, &self.name);
         s.write_i64(self.money_amount).write_bool(self.allowed);
@@ -419,8 +513,13 @@ sc_packet!(
 sc_packet!(
     /// `SCSetBountyDonePacket(type, name, moneyAmount, errorMessage)`: the placement result
     /// (`0` = placed, `585` = name refused). Reader `0x397c7080`; the error is a plain `i16`.
-    SCSetBountyDonePacket { target_id: u32, name: String, money_amount: i64, error_message: i16 }
-    |self, s| {
+    SCSetBountyDonePacket {
+        target_id: u32,
+        name: String,
+        money_amount: i64,
+        error_message: i16
+    } | self,
+    s | {
         s.write_u32(self.target_id);
         write_bounty_name(s, &self.name);
         s.write_i64(self.money_amount).write_i16(self.error_message);
@@ -430,8 +529,12 @@ sc_packet!(
 sc_packet!(
     /// `SCBountyPaidPacket(hunter, arrested, moneyAmount)`: the hunter was paid for the arrest.
     /// Reader `0x397c7180`.
-    SCBountyPaidPacket { hunter: String, arrested: String, money_amount: i64 }
-    |self, s| {
+    SCBountyPaidPacket {
+        hunter: String,
+        arrested: String,
+        money_amount: i64
+    } | self,
+    s | {
         write_bounty_name(s, &self.hunter);
         write_bounty_name(s, &self.arrested);
         s.write_i64(self.money_amount);

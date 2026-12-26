@@ -365,11 +365,11 @@ fn slot58_59(c: &Case) -> Vec<String> {
         o.push(hx(p[1]));
     }
     o.push(i32::from(out.ids_shared).to_string());
-    for k in 0..n as usize {
-        o.push(out.ids_a[k].to_string());
+    for id in out.ids_a.iter().take(n as usize) {
+        o.push(id.to_string());
     }
-    for k in 0..n as usize {
-        o.push(out.ids_b[k].to_string());
+    for id in out.ids_b.iter().take(n as usize) {
+        o.push(id.to_string());
     }
     o
 }

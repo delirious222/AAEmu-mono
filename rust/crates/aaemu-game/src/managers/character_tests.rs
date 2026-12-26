@@ -1189,8 +1189,8 @@ async fn dense_shared_defaults_do_not_bury_sorcery_starter() {
     initialize_starting_skills(&server, &mut c).unwrap();
     assert_eq!(c.slots[1].action_id, 10752);
     assert_eq!(c.slots[16].action_id, 1001);
-    for slot in 2..=15 {
-        assert_eq!(c.slots[slot].action_id, 1000 + slot as u64);
+    for (slot, sl) in c.slots.iter().enumerate().skip(2).take(14) {
+        assert_eq!(sl.action_id, 1000 + slot as u64);
     }
 }
 

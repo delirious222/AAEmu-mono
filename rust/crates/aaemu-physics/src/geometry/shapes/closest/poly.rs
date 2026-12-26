@@ -156,8 +156,8 @@ pub fn sturm_nroots(p: &Poly, a: f64, b: f64) -> i32 {
         let d = -s[k + 2].denom;
         s[k + 2].denom = d;
         if d.abs() > STURM_BIG {
-            for i in 0..=deg as usize {
-                s[k + 2].c[i] *= REL_EPS;
+            for c in s[k + 2].c.iter_mut().take(deg as usize + 1) {
+                *c *= REL_EPS;
             }
             s[k + 2].denom *= REL_EPS;
         }

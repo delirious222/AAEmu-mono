@@ -191,8 +191,7 @@ impl ObbTree {
     ) -> f32 {
         // Unique vertices of the node's triangles, in vertex-id order.
         let (mut vmin, mut vmax) = (0x4000_0000i32, -1i32);
-        for k in 3 * i_start as usize..3 * (i_start + n) as usize {
-            let v = mesh.indices[k];
+        for &v in &mesh.indices[3 * i_start as usize..3 * (i_start + n) as usize] {
             sc.vbits[(v >> 5) as usize] |= 1 << (v & 31);
             vmin = vmin.min(v);
             vmax = vmax.max(v);

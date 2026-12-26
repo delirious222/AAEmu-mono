@@ -617,8 +617,8 @@ fn port_reg(line: &str, _oracle: &str) -> String {
                 a.min_edge.to_bits(),
                 fmt_words(&a.n.to_bits())
             ));
-            for i in 0..a.npt.max(0) as usize {
-                s.push_str(&fmt_words(&a.pt[i].to_bits()));
+            for pt in a.pt.iter().take(a.npt.max(0) as usize) {
+                s.push_str(&fmt_words(&pt.to_bits()));
             }
         }
         None => s.push_str(" NOAREA"),

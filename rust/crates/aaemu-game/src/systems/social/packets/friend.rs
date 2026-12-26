@@ -9,7 +9,12 @@ use crate::systems::social::friend;
 
 sc_packet!(
     /// `SCAddFriendPacket(friend, success, errorMessage)`.
-    SCAddFriendPacket { friend: FriendInfo, success: bool, error_message: i16 } |self, s| {
+    SCAddFriendPacket {
+        friend: FriendInfo,
+        success: bool,
+        error_message: i16
+    } | self,
+    s | {
         s.write(&self.friend)
             .write_bool(self.success)
             .write_i16(self.error_message);
@@ -39,7 +44,8 @@ sc_packet!(
         success: bool,
         friend_name: String,
         error_message: i16,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.character_id)
             .write_bool(self.success)
             .write_str(&self.friend_name)
@@ -67,7 +73,8 @@ sc_packet!(
         character_name: String,
         success: bool,
         error_message: i16,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.character_id)
             .write_str(&self.character_name)
             .write_bool(self.success)
@@ -94,7 +101,8 @@ sc_packet!(
         success: bool,
         blocked_name: String,
         error_message: i16,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.character_id)
             .write_bool(self.success)
             .write_str(&self.blocked_name)

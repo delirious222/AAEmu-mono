@@ -558,8 +558,7 @@ pub fn has_part_contacts_with(
 ) -> bool {
     let nw = n_wheels(w, e);
     let d = wd(w, e);
-    for i in 0..nw.max(0) as usize {
-        let wh = &d.wheels[i];
+    for wh in d.wheels.iter().take(nw.max(0) as usize) {
         if wh.contact_ent != other {
             continue;
         }

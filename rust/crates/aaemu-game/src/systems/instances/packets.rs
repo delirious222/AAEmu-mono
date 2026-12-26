@@ -700,8 +700,8 @@ impl Marshal for SCInstantGameJoinedPacket {
             .write_i32(r.time_ending.wrapping_mul(60 * 1000)) // ending time
             .write_u32(r.corps1_faction_id) // corpsId[0]
             .write_u32(r.corps2_faction_id); // corpsId[1]
-        for i in 0..24 {
-            s.write_u32(r.killstreak_skills[i]); // killstreak skill id
+        for &skill in &r.killstreak_skills {
+            s.write_u32(skill); // killstreak skill id
         }
     }
 }

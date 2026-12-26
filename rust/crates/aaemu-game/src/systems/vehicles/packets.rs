@@ -96,7 +96,11 @@ sc_packet!(
 
 sc_packet!(
     /// `SCUnitDetachedPacket(objId, reason)`.
-    SCUnitDetachedPacket { obj_id: u32, reason: u8 } |self, s| {
+    SCUnitDetachedPacket {
+        obj_id: u32,
+        reason: u8
+    } | self,
+    s | {
         s.write_bc(self.obj_id).write_u8(self.reason);
     }
 );
@@ -113,7 +117,8 @@ sc_packet!(
         hide_spawn_effect: bool,
         unk_id: i64,
         creator_name: String,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_bc(self.owner_obj_id)
             .write_u16(self.tl_id)
             .write_bc(self.slave_obj_id)
@@ -125,21 +130,31 @@ sc_packet!(
 
 sc_packet!(
     /// `SCSlaveRemovedPacket(id, tl)`.
-    SCSlaveRemovedPacket { obj_id: u32, tl_id: u16 } |self, s| {
+    SCSlaveRemovedPacket {
+        obj_id: u32,
+        tl_id: u16
+    } | self,
+    s | {
         s.write_bc(self.obj_id).write_u16(self.tl_id);
     }
 );
 
 sc_packet!(
     /// `SCSlaveDespawnPacket(id)`.
-    SCSlaveDespawnPacket { obj_id: u32 } |self, s| {
+    SCSlaveDespawnPacket { obj_id: u32 }
+        | self,
+    s | {
         s.write_bc(self.obj_id);
     }
 );
 
 sc_packet!(
     /// `SCSlaveBoundPacket(masterId, slaveId)`.
-    SCSlaveBoundPacket { master_id: u32, slave_obj_id: u32 } |self, s| {
+    SCSlaveBoundPacket {
+        master_id: u32,
+        slave_obj_id: u32
+    } | self,
+    s | {
         s.write_u32(self.master_id).write_bc(self.slave_obj_id);
     }
 );
@@ -156,7 +171,8 @@ sc_packet!(
         x: f32,
         y: f32,
         z: f32,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_bc(self.obj_id)
             .write_u16(self.tl_id)
             .write_str(&self.name)
@@ -171,7 +187,14 @@ sc_packet!(
 
 sc_packet!(
     /// `SCEscapeSlavePacket(unitId, x, y, z, rot)`.
-    SCEscapeSlavePacket { obj_id: u32, x: f32, y: f32, z: f32, rot: f32 } |self, s| {
+    SCEscapeSlavePacket {
+        obj_id: u32,
+        x: f32,
+        y: f32,
+        z: f32,
+        rot: f32
+    } | self,
+    s | {
         s.write_bc(self.obj_id)
             .write_i64(helpers::convert_coord_to_long(self.x))
             .write_i64(helpers::convert_coord_to_long(self.y))
@@ -189,7 +212,12 @@ pub use crate::systems::services::radar::{
 
 sc_packet!(
     /// `SCUnhungPacket(unitObjId, targetObjId, reason)`.
-    SCUnhungPacket { unit_obj_id: u32, target_obj_id: u32, reason: u32 } |self, s| {
+    SCUnhungPacket {
+        unit_obj_id: u32,
+        target_obj_id: u32,
+        reason: u32
+    } | self,
+    s | {
         s.write_bc(self.unit_obj_id)
             .write_bc(self.target_obj_id)
             .write_u32(self.reason);

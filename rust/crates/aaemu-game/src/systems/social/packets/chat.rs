@@ -22,7 +22,8 @@ sc_packet!(
     SCChatFailedPacket {
         error: i16,
         channel_name: String
-    } |self, s| {
+    } | self,
+    s | {
         s.write_i16(self.error).write_str(&self.channel_name);
     }
 );
@@ -61,7 +62,8 @@ sc_packet!(
         duration: u32,
         start: i64,
         end: i64
-    } |self, s| {
+    } | self,
+    s | {
         s.write_str(&self.chname)
             .write_i32(self.index)
             .write_u8(self.code)

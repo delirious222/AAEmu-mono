@@ -115,8 +115,7 @@ pub fn engine(w: &mut World, e: EntIdx, dt: f32) -> f32 {
     }
     let mut v11 = 0.0f32;
     let ratio = d.gears[d.cur_gear.clamp(0, 11) as usize];
-    for i in 0..nw.max(0) as usize {
-        let wh = &d.wheels[i];
+    for wh in d.wheels.iter().take(nw.max(0) as usize) {
         if wh.axle >= 0 && wh.flags & 1 != 0 {
             let k = (wh.pivot.x.to_bits() >> 31) as usize;
             let v16 = ((v37[k] * wh.w) * wh.drive_scale) * ratio;
@@ -282,8 +281,7 @@ pub fn step_drive(w: &mut World, e: EntIdx, dt: f32) {
             d.w_engine,
             d.handbrake,
         );
-        for i in 0..nw.max(0) as usize {
-            let wh = &mut d.wheels[i];
+        for wh in d.wheels.iter_mut().take(nw.max(0) as usize) {
             let v28 = wh.w;
             let v29 = (neg_sgn_bits(v28) as f32) * af;
             wh.brake_torque = v29;

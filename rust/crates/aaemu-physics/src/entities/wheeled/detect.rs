@@ -224,8 +224,8 @@ pub fn check_additional_geometry(w: &mut World, e: EntIdx, dt: f32) {
     let v496 = {
         let d = wd(w, e);
         let mut n = d.n_hull_contacts;
-        for i in 0..nw.max(0) as usize {
-            n += i32::from(d.wheels[i].flags & wflags::CONTACT != 0);
+        for wh in d.wheels.iter().take(nw.max(0) as usize) {
+            n += i32::from(wh.flags & wflags::CONTACT != 0);
         }
         n
     };

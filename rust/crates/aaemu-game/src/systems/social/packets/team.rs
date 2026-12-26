@@ -105,7 +105,13 @@ impl TeamInfo {
 
 sc_packet!(
     /// `SCAskToJoinTeamPacket(teamId, senderId, senderName, isParty)`.
-    SCAskToJoinTeamPacket { team_id: u32, sender_id: u32, sender_name: String, is_party: bool } |self, s| {
+    SCAskToJoinTeamPacket {
+        team_id: u32,
+        sender_id: u32,
+        sender_name: String,
+        is_party: bool
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_u32(self.sender_id)
             .write_str(&self.sender_name)
@@ -116,7 +122,13 @@ sc_packet!(
 sc_packet!(
     /// `SCAskToJoinTeamAreaPacket(teamId, senderId, senderName, isParty)`: sent for area
     /// invitations (the 1.2 C# never sent it).
-    SCAskToJoinTeamAreaPacket { team_id: u32, sender_id: u32, sender_name: String, is_party: bool } |self, s| {
+    SCAskToJoinTeamAreaPacket {
+        team_id: u32,
+        sender_id: u32,
+        sender_name: String,
+        is_party: bool
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_u32(self.sender_id)
             .write_str(&self.sender_name)
@@ -136,7 +148,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCLeavedTeamPacket(teamId, e, d)` (kicked, dismissed).
-    SCLeavedTeamPacket { team_id: u32, kicked: bool, dismissed: bool } |self, s| {
+    SCLeavedTeamPacket {
+        team_id: u32,
+        kicked: bool,
+        dismissed: bool
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_bool(self.kicked)
             .write_bool(self.dismissed);
@@ -145,7 +162,13 @@ sc_packet!(
 
 sc_packet!(
     /// `SCOverHeadMarkerSetPacket(teamId, index, isObjId, id)`.
-    SCOverHeadMarkerSetPacket { team_id: u32, index: i32, is_obj_id: bool, id: u32 } |self, s| {
+    SCOverHeadMarkerSetPacket {
+        team_id: u32,
+        index: i32,
+        is_obj_id: bool,
+        id: u32
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_i32(self.index)
             .write_u8(if self.is_obj_id { 2 } else { 1 });
@@ -159,7 +182,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCRefreshTeamMemberPacket(teamId, memberId, objId)`.
-    SCRefreshTeamMemberPacket { team_id: u32, member_id: u32, obj_id: u32 } |self, s| {
+    SCRefreshTeamMemberPacket {
+        team_id: u32,
+        member_id: u32,
+        obj_id: u32
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_u32(self.member_id)
             .write_bc(self.obj_id);
@@ -168,14 +196,25 @@ sc_packet!(
 
 sc_packet!(
     /// `SCRejectedTeamPacket(name, party)`.
-    SCRejectedTeamPacket { name: String, party: bool } |self, s| {
+    SCRejectedTeamPacket {
+        name: String,
+        party: bool
+    } | self,
+    s | {
         s.write_str(&self.name).write_bool(self.party);
     }
 );
 
 sc_packet!(
     /// `SCTeamAckRiskyActionPacket(teamId, id, ra, w, errorMessage)`.
-    SCTeamAckRiskyActionPacket { team_id: u32, id: u32, risky_action: u8, w: i32, error_message: i16 } |self, s| {
+    SCTeamAckRiskyActionPacket {
+        team_id: u32,
+        id: u32,
+        risky_action: u8,
+        w: i32,
+        error_message: i16
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_u32(self.id)
             .write_u8(self.risky_action)
@@ -188,28 +227,39 @@ sc_packet!(
     /// `SCTeamAreaInvitedPacket(r, s)`: `s = true` acknowledges an area invitation (`r` is
     /// ignored by the client); `s = false` carries the remaining cooldown in milliseconds
     /// (`r * 0.001` seconds). The 1.2 C# never sent it.
-    SCTeamAreaInvitedPacket { r: u32, s: bool } |self, st| {
+    SCTeamAreaInvitedPacket { r: u32, s: bool }
+        | self,
+    st | {
         st.write_u32(self.r).write_bool(self.s);
     }
 );
 
 sc_packet!(
     /// `SCTeamBecameRaidTeamPacket(teamId)`.
-    SCTeamBecameRaidTeamPacket { team_id: u32 } |self, s| {
+    SCTeamBecameRaidTeamPacket { team_id: u32 }
+        | self,
+    s | {
         s.write_u32(self.team_id);
     }
 );
 
 sc_packet!(
     /// `SCTeamDismissedPacket(teamId)`.
-    SCTeamDismissedPacket { team_id: u32 } |self, s| {
+    SCTeamDismissedPacket { team_id: u32 }
+        | self,
+    s | {
         s.write_u32(self.team_id);
     }
 );
 
 sc_packet!(
     /// `SCTeamLootingRuleChangedPacket(teamId, lootingRule, changeFlags)`.
-    SCTeamLootingRuleChangedPacket { team_id: u32, looting_rule: LootingRule, change_flags: u8 } |self, s| {
+    SCTeamLootingRuleChangedPacket {
+        team_id: u32,
+        looting_rule: LootingRule,
+        change_flags: u8
+    } | self,
+    s | {
         s.write_u32(self.team_id);
         self.looting_rule.write(s);
         s.write_u8(self.change_flags);
@@ -218,7 +268,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCTeamMemberDisconnectedPacket(teamId, id, member)` (`WritePerson`).
-    SCTeamMemberDisconnectedPacket { team_id: u32, id: u32, member: TeamMemberInfo } |self, s| {
+    SCTeamMemberDisconnectedPacket {
+        team_id: u32,
+        id: u32,
+        member: TeamMemberInfo
+    } | self,
+    s | {
         s.write_u32(self.team_id).write_u32(self.id);
         self.member.write_person(s);
     }
@@ -226,7 +281,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCTeamMemberJoinedPacket(teamId, member, party)`.
-    SCTeamMemberJoinedPacket { team_id: u32, member: TeamMemberInfo, party: i32 } |self, s| {
+    SCTeamMemberJoinedPacket {
+        team_id: u32,
+        member: TeamMemberInfo,
+        party: i32
+    } | self,
+    s | {
         s.write_u32(self.team_id);
         self.member.write(s);
         s.write_i32(self.party);
@@ -235,7 +295,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCTeamMemberLeavedPacket(teamId, id, e)` (kicked).
-    SCTeamMemberLeavedPacket { team_id: u32, id: u32, kicked: bool } |self, s| {
+    SCTeamMemberLeavedPacket {
+        team_id: u32,
+        id: u32,
+        kicked: bool
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_u32(self.id)
             .write_bool(self.kicked);
@@ -244,7 +309,14 @@ sc_packet!(
 
 sc_packet!(
     /// `SCTeamMemberMovedPacket(teamId, idFrom, idTo, from, to)`.
-    SCTeamMemberMovedPacket { team_id: u32, id_from: u32, id_to: u32, from: u8, to: u8 } |self, s| {
+    SCTeamMemberMovedPacket {
+        team_id: u32,
+        id_from: u32,
+        id_to: u32,
+        from: u8,
+        to: u8
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_u32(self.id_from)
             .write_u32(self.id_to)
@@ -255,7 +327,12 @@ sc_packet!(
 
 sc_packet!(
     /// `SCTeamMemberRoleChangedPacket(teamId, memberId, role)`.
-    SCTeamMemberRoleChangedPacket { team_id: u32, member_id: u32, role: u8 } |self, s| {
+    SCTeamMemberRoleChangedPacket {
+        team_id: u32,
+        member_id: u32,
+        role: u8
+    } | self,
+    s | {
         s.write_u32(self.team_id)
             .write_u32(self.member_id)
             .write_u8(self.role);
@@ -264,14 +341,23 @@ sc_packet!(
 
 sc_packet!(
     /// `SCTeamOwnerChangedPacket(teamId, id)`.
-    SCTeamOwnerChangedPacket { team_id: u32, id: u32 } |self, s| {
+    SCTeamOwnerChangedPacket {
+        team_id: u32,
+        id: u32
+    } | self,
+    s | {
         s.write_u32(self.team_id).write_u32(self.id);
     }
 );
 
 sc_packet!(
     /// `SCTeamPingPosPacket(hasPing, position, insId)`.
-    SCTeamPingPosPacket { has_ping: bool, position: (f32, f32, f32), ins_id: u32 } |self, s| {
+    SCTeamPingPosPacket {
+        has_ping: bool,
+        position: (f32, f32, f32),
+        ins_id: u32
+    } | self,
+    s | {
         s.write_bool(self.has_ping)
             .write_f32(self.position.0)
             .write_f32(self.position.1)

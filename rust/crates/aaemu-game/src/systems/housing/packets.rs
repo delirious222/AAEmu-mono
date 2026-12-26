@@ -42,7 +42,8 @@ sc_packet!(
         base_tax_money_amount: i32,
         deposit_tax_money_amount: i32,
         total_tax_money_amount: i32,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u32(self.design_id)
             .write_i32(self.heavy_tax_house_count)
             .write_i32(self.normal_tax_house_count)
@@ -55,14 +56,24 @@ sc_packet!(
 
 sc_packet!(
     /// `SCHouseBuildPayChangedPacket(tl, moneyAmount)` (not sent by the 1.2 C#).
-    SCHouseBuildPayChangedPacket { tl: u16, money_amount: i32 } |self, s| {
+    SCHouseBuildPayChangedPacket {
+        tl: u16,
+        money_amount: i32
+    } | self,
+    s | {
         s.write_u16(self.tl).write_i32(self.money_amount);
     }
 );
 
 sc_packet!(
     /// `SCHouseBuildProgressPacket(tl, modelId, allStep, curStep)`.
-    SCHouseBuildProgressPacket { tl: u16, model_id: u32, all_step: i32, cur_step: i32 } |self, s| {
+    SCHouseBuildProgressPacket {
+        tl: u16,
+        model_id: u32,
+        all_step: i32,
+        cur_step: i32
+    } | self,
+    s | {
         s.write_u16(self.tl)
             .write_u32(self.model_id)
             .write_i32(self.all_step)
@@ -72,28 +83,45 @@ sc_packet!(
 
 sc_packet!(
     /// `SCHouseDemolishedPacket(tl)`.
-    SCHouseDemolishedPacket { tl: u16 } |self, s| {
+    SCHouseDemolishedPacket { tl: u16 }
+        | self,
+    s | {
         s.write_u16(self.tl);
     }
 );
 
 sc_packet!(
     /// `SCHouseFarmPacket(name, total, harvestable)` (not sent by the 1.2 C#).
-    SCHouseFarmPacket { name: String, total: i32, harvestable: i32 } |self, s| {
-        s.write_str(&self.name).write_i32(self.total).write_i32(self.harvestable);
+    SCHouseFarmPacket {
+        name: String,
+        total: i32,
+        harvestable: i32
+    } | self,
+    s | {
+        s.write_str(&self.name)
+            .write_i32(self.total)
+            .write_i32(self.harvestable);
     }
 );
 
 sc_packet!(
     /// `SCHousePermissionChangedPacket(tl, permission)`.
-    SCHousePermissionChangedPacket { tl: u16, permission: u8 } |self, s| {
+    SCHousePermissionChangedPacket {
+        tl: u16,
+        permission: u8
+    } | self,
+    s | {
         s.write_u16(self.tl).write_u8(self.permission);
     }
 );
 
 sc_packet!(
     /// `SCHouseResetForSalePacket(tl, houseName)`.
-    SCHouseResetForSalePacket { tl: u16, house_name: String } |self, s| {
+    SCHouseResetForSalePacket {
+        tl: u16,
+        house_name: String
+    } | self,
+    s | {
         s.write_u16(self.tl).write_str(&self.house_name);
     }
 );
@@ -106,7 +134,8 @@ sc_packet!(
         sell_to_player_id: u32,
         sell_to_name: String,
         house_name: String,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u16(self.tl)
             .write_u32(self.money_amount)
             .write_u32(self.sell_to_player_id)
@@ -125,7 +154,8 @@ sc_packet!(
         new_owner_acc: u32,
         owner_name: String,
         house_name: String,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u16(self.tl)
             .write_u32(self.unk_id)
             .write_u32(self.unk2_id)
@@ -148,7 +178,8 @@ sc_packet!(
         is_already_paid: bool,
         weeks_without_pay: i32,
         is_heavy_tax_house: bool,
-    } |self, s| {
+    } | self,
+    s | {
         s.write_u16(self.tl)
             .write_i32(self.dominion_tax_rate)
             .write_i32(self.money_amount)
@@ -162,14 +193,20 @@ sc_packet!(
 
 sc_packet!(
     /// `SCHousingRecoverTogglePacket(tl, allowRecover)`.
-    SCHousingRecoverTogglePacket { tl: u16, allow_recover: bool } |self, s| {
+    SCHousingRecoverTogglePacket {
+        tl: u16,
+        allow_recover: bool
+    } | self,
+    s | {
         s.write_u16(self.tl).write_bool(self.allow_recover);
     }
 );
 
 sc_packet!(
     /// `SCMyHouseRemovedPacket(tl)`.
-    SCMyHouseRemovedPacket { tl: u16 } |self, s| {
+    SCMyHouseRemovedPacket { tl: u16 }
+        | self,
+    s | {
         s.write_u16(self.tl);
     }
 );

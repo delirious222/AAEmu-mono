@@ -203,9 +203,9 @@ mod tests {
         let t = UnprojTables::build();
         let prims = [0usize, 1, 3, 4, 5, 6];
         let mut n = 0;
-        for mode in 0..2 {
-            for a in 0..GeomType::COUNT {
-                for b in 0..GeomType::COUNT {
+        for (mode, plane) in t.t.iter().enumerate() {
+            for (a, row) in plane.iter().enumerate() {
+                for (b, &cell) in row.iter().enumerate() {
                     let want = match mode {
                         0 => prims.contains(&a) && prims.contains(&b) && !(a == 3 && b == 3),
                         _ => {
@@ -214,8 +214,7 @@ mod tests {
                                 || (b == 3 && prims.contains(&a) && a != 3)
                         }
                     };
-                    let have =
-                        !std::ptr::eq(t.t[mode][a][b] as *const (), unproject_none as *const ());
+                    let have = !std::ptr::eq(cell as *const (), unproject_none as *const ());
                     assert_eq!(have, want, "cell [{mode}][{a}][{b}]");
                     n += usize::from(have);
                 }

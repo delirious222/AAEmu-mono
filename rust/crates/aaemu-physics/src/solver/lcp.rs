@@ -821,11 +821,11 @@ impl Ctx<'_> {
             let cid = self.cid(ci);
             let c = *self.pool.get(cid);
             let mut s = self.t.f(r + lcp::X);
-            for bi in 0..2 {
+            for (bi, &pb) in c.pbody.iter().enumerate() {
                 let d = self.t.v3(proj_at(ci) + 12 * bi);
                 let a = self.t.v3(r + lcp::R0 + 12 * bi);
                 let (dx, dy, dz) = (d[0] * s, d[1] * s, d[2] * s);
-                let bb = self.bm(c.pbody[bi]);
+                let bb = self.bm(pb);
                 bb.fcoll = Vec3::new(dx + bb.fcoll.x, dy + bb.fcoll.y, dz + bb.fcoll.z);
                 let t = bb.tcoll;
                 bb.tcoll = Vec3::new(
@@ -899,11 +899,11 @@ impl Ctx<'_> {
             let cid = self.cid(ci);
             let c = *self.pool.get(cid);
             let mut s = self.t.f(r + lcp::X);
-            for bi in 0..2 {
+            for (bi, &pb) in c.pbody.iter().enumerate() {
                 let d = self.t.v3(proj_at(ci) + 12 * bi);
                 let a = self.t.v3(r + lcp::R0 + 12 * bi);
                 let (dx, dy, dz) = (d[0] * s, d[1] * s, s * d[2]);
-                let bb = self.bm(c.pbody[bi]);
+                let bb = self.bm(pb);
                 bb.p = Vec3::new(dx + bb.p.x, dy + bb.p.y, dz + bb.p.z);
                 let l = bb.l;
                 bb.l = Vec3::new(

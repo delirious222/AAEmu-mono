@@ -621,11 +621,11 @@ fn check_ctor(c: &Case, dll: &str) {
     assert_eq!(s, f.join(" "), "{}", what("convex"));
     let f = line(&mut lines, "convcache");
     let mut s = String::from("convcache");
-    for k in 0..4 {
-        let _ = write!(s, " {:08x}", port.convex_cache[k] as u32);
+    for &v in port.convex_cache.iter().take(4) {
+        let _ = write!(s, " {:08x}", v as u32);
     }
-    for k in 0..4 {
-        let _ = write!(s, " {:08x}", port.convex_tol[k].to_bits());
+    for &v in port.convex_tol.iter().take(4) {
+        let _ = write!(s, " {:08x}", v.to_bits());
     }
     assert_eq!(s, f.join(" "), "{}", what("convcache"));
 }
