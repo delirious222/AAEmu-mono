@@ -67,9 +67,9 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   and exceed its 100 MB blob limit); the nested duplicate dir was cleaned up in the same pass.
   `origin/main` == local HEAD (`b9ba9135d`), 0/0 ahead/behind. CI on the rewritten history:
   **Build & Unit Test #4 green** (14m12s — the red-since-2026-12-13 streak is broken), Docker
-  Images #2 green (6m50s), CodeQL #6 still running at verification time (historically green).
-  Remaining cleanup: delete both bundles (2.1 GiB pre-filter-repo + 238 MB pre-bin-strip) —
-  conditions met, pending owner confirmation.
+  Images #2 green (6m50s), CodeQL #6 green (19m13s — all three workflows green on the
+  rewritten history). Cleanup done: both bundles (2.1 GiB pre-filter-repo + 238 MB
+  pre-bin-strip) deleted 2026-12-26 on owner confirmation.
 - **Config hygiene:** tuning was committed into shipped `app/Configurations/*.json` twice, each time
   breaking guard tests that were then realigned. Machine-specific values belong in gitignored
   `Config.Local.json` (see `Docs/wiki/Documentation-Maintenance.md`) — prefer that for future tuning.
@@ -193,14 +193,14 @@ cargo test -p aaemu-physics                              # golden/DLL-oracle tes
 ## 4. Goals, in priority order
 
 ### Phase 0 — Unblock the push (partially done 2026-12-26)
-1. ~~Rewrite history to drop `Ministral-3.Q4_K_S.gguf`~~ ✅ done — see §2 (pre-rewrite bundle kept
-   at `C:\Users\Marvin\AAEmu-mono-pre-filter-repo-20261226.bundle`).
+1. ~~Rewrite history to drop `Ministral-3.Q4_K_S.gguf`~~ ✅ done — see §2; the pre-rewrite
+   bundle was deleted 2026-12-26 (owner confirmation).
 2. ~~Blocked~~ **Resolved 2026-12-26:** the owner chose local-only — the second filter-repo pass
    stripped the two >100 MB `playerbots-data/*.bin` files + the nested duplicate dir (§2); both
    .bin files are back on disk (byte-identical) and gitignored. `git push --force origin main`
    executed and **CI is green** (Build & Unit Test #4, 14m12s; Docker Images #2 green; CodeQL #6
-   historically green). Remaining: delete both backup bundles (2.1 GiB + 238 MB) — pending owner
-   confirmation.
+   green, 19m13s — all three workflows on the rewritten history). Backup bundles deleted
+   2026-12-26 (owner confirmation).
 3. Optional: move the tuned values from shipped `app/Configurations/*.json` into `Config.Local.json`
    and restore guard-test expectations.
 
