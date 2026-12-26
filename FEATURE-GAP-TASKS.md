@@ -366,10 +366,29 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   `chat_spam_last` per-channel timestamps) and text replacement is client-side.
   Original ask: use or drop `allowed_name_chars`, `blocked_texts`,
   `chat_spam_rules`(+details), `replace_chat*`, `slash_commands/functions`.
-- [ ] **23. Client-file/physics remainder** (M–L): terrain surface types (`cover.ctc`,
-  today surface-id = −1), visareas/indoor geometry, terrain holes, wheeled-vehicle
-  physics; reconcile `ZONE-PHYSICS-USAGE.md` §2.7/geodata gaps with current code
-  (brush/vegetation loading already landed — the doc is stale).
+- [x] **23. Client-file/physics remainder** (M–L) — reconciled + dispositioned
+  2026-12-26 (doc-only change; no code). `ZONE-PHYSICS-USAGE.md` was stale and is now
+  reconciled against the code: brush/vegetation loading landed (`collision/cells.rs`
+  `read_brushes`/`read_vegetation`/`read_vegetation_groups`), doodad/house colliders
+  landed (`doodad_colliders` default on, `collision/config.rs:66-68`), terrain holes
+  landed (`collision::terrain_is_hole` `mod.rs:376-382`), and §4 items 1–7 all landed
+  (collision service, fall-damage zone cap `collision/fall.rs`, movement verification
+  `move_verify.rs`, skill geometry, ship collision damage `contacts.rs`/`cry.rs:547`,
+  placement surface rules via `npcs/terrain_surface.rs` + `surface.xml`, `.bai` nav with
+  terrain heights `geodata/manager.rs:54`). Stale §2.2 rows fixed + §2.7/§4 status
+  rewritten. Remaining sub-items dispositioned: terrain surface types are half landed —
+  `surface.xml` placement rules work (`placement.rs:216-236`), but `cover.ctc` + CGF
+  material surface types are not loaded so collision-hit surface ids are −1
+  (`mod.rs:693-695`, query has no production caller); the missing half is ORACLE-BLOCKED
+  (cover.ctc format in the `D:\aa-re` notes + client query `sub_394B6660`).
+  visareas-as-volumes and `entities.xml` level entities: won't-read (client-side portal
+  culling; server areas/gimmicks are DB- and world-template-driven, no known 1.2 gap).
+  Wheeled-vehicle physics: deferred — §4 item 8 is the doc's own lowest priority, the
+  `WheelAngVel` wire mirror exists (`models/movement.rs:504-543`), and no 1.2 gameplay
+  consumer was found (carriages are path-driven). Original task text: terrain surface
+  types (`cover.ctc`, today surface-id = −1), visareas/indoor geometry, terrain holes,
+  wheeled-vehicle physics; reconcile `ZONE-PHYSICS-USAGE.md` §2.7/geodata gaps with
+  current code (brush/vegetation loading already landed — the doc is stale).
 - [x] **24. Mirrored-bug re-decisions** (S each) — dispositioned 2026-12-26 (all six
   re-decided; one code-comment edit): FIXED with the C# deviation recorded — trade
   one-sided/whole-stack (the offered amount moves and larger stacks split, `trade.rs:56/639/

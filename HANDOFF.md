@@ -182,6 +182,16 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   gate is implemented), `item_dyeings`, `item_open_papers`, the `slave_equip_*` tables;
   `physical_enchant_abilities` absent from compact (vestigial verdict stands, PORTING
   3903-3910). Details: FEATURE-GAP task 21.
+- **Task 23 reconciled + closed (2026-12-26, doc-only):** `ZONE-PHYSICS-USAGE.md` was
+  stale — brush/vegetation loading, doodad/house colliders, terrain holes and §4 items
+  1–7 all landed since it was written; the doc is now reconciled against the code (stale
+  §2.2 rows fixed, §2.7 gap list + §4 status rewritten). Remainders dispositioned:
+  `cover.ctc`/CGF material surface types oracle-blocked (surface-id = −1 stands; format
+  in the `D:\aa-re` notes, client query `sub_394B6660`), visareas-as-volumes +
+  `entities.xml` won't-read (client-side portal culling / DB-driven server equivalents,
+  no known 1.2 gap), wheeled vehicles deferred (§4 item 8 is the doc's own lowest
+  priority; the `WheelAngVel` wire mirror exists, no 1.2 consumer found). Details:
+  FEATURE-GAP task 23.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -368,9 +378,10 @@ documented; baseline unchanged, remainder attributed to task 7 + tasks 5/12/15/1
 **Task 21 closed** (items data verdicts: per-table USED/DROPPED/vestigial recorded from
 compact.sqlite3 probes + loader code; no code change).
 **Phase 5 is complete.** Every in-scope P1/P2 backlog item is dispositioned (done,
-annotated-open tasks 9/11, or oracle-blocked); of the P3 long tail, the S-batch
-(19/22/24/25) and tasks 20/21 (packet triage, items data) are dispositioned — task 23
-stays for a future phase. The owner's push
+annotated-open tasks 9/11, or oracle-blocked); the whole P3 long tail is dispositioned
+too — the S-batch (19/22/24/25), tasks 20/21 (packet triage, items data) and task 23
+(client-file/physics: doc reconciled; remainders oracle-blocked / won't-read / deferred).
+The owner's push
 decision landed the same day (local-only strip + force push — §2 / §4 Phase 0) and CI is
 verified green (§2); the bundle cleanup is done (both bundles deleted 2026-12-26, §2).
 Oracle-blocked

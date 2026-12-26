@@ -315,10 +315,10 @@ main_world is 35×38 cells, of which 1,225 exist in 10.x (1,205 in 1.2).
 | `cells/X_Y/client/terrain/cover.ctc` | 1,220 | 1.79 GB | terrain texture/cover (surface-type layer) | surface types for doodad/house placement (`CannotPlaceDoodad`, surface-hack). Rust: `visareas.dat` brushes, vegetation and voxel (cave) meshes are loaded by `ai::collision::cells::read_visareas` (2026-11-08); the rest is not read. `object.dat` type-2 vegetation (not in `vegetation.dat`) is read by `read_object_dat` and loaded with `Physics.ObjectVegetation` (default on; +48,023 instances in main_world, about 56 MB with every cell loaded). |
 | `cells/X_Y/client/statobjs.dat` | 1,225 | 7.7 MB | per-cell model name list (`u32 n; {u32; char[256]}`) | brush model table |
 | `cells/X_Y/client/object.dat` | 1,225 | 416 MB | the same model list + material table + octree object nodes (`SOcTreeNodeChunk`) | `PrecacheCGFFromCell` 0x301601C0 + octree loader. **Rust: `ai::physics::objects_file` reads the water areas; `ai::collision::cells::read_object_dat_voxels` the voxel (cave) meshes; its brushes duplicate `brush.dat`.** |
-| `cells/X_Y/client/brush.dat` | 1,225 | 34 MB | **244,297 brush instances**. Header `u32 ver=1; u32 off[256]; u32 size[256]` (16×16 sectors of 64 m). 128-byte `SBrushChunk` records: AABB, flags, sector-local `Matrix34` @67, material id @115, **statobj index @123** | loaders 0x3017CC30 → 0x3017BA50 → `_LoadBrush` 0x3021E840. `CBrush::Physicalize` 0x30111970 creates a **static entity** with the model's phys geoms 0x1000 (collide), 0x1001 (no-collide) and 0x1002 (obstruct). **Rust: missing.** |
-| `cells/X_Y/client/vegetation.dat` | 1,225 | 156 MB | **2,429,076 instances**. Header with 4×4 sectors of 256 m; 64-byte `SVegetationChunk` (sector-local pos @39, scale @51, `u16 group` @55, packed angles) | `CVegetation::Physicalize` 0x30103DC0. Static whenever the group model has physics (`e_on_demand_physics`). 85% of instances are physical. **Rust: missing.** |
+| `cells/X_Y/client/brush.dat` | 1,225 | 34 MB | **244,297 brush instances**. Header `u32 ver=1; u32 off[256]; u32 size[256]` (16×16 sectors of 64 m). 128-byte `SBrushChunk` records: AABB, flags, sector-local `Matrix34` @67, material id @115, **statobj index @123** | loaders 0x3017CC30 → 0x3017BA50 → `_LoadBrush` 0x3021E840. `CBrush::Physicalize` 0x30111970 creates a **static entity** with the model's phys geoms 0x1000 (collide), 0x1001 (no-collide) and 0x1002 (obstruct). **Rust: loaded by `ai::collision::cells::read_brushes`.** |
+| `cells/X_Y/client/vegetation.dat` | 1,225 | 156 MB | **2,429,076 instances**. Header with 4×4 sectors of 256 m; 64-byte `SVegetationChunk` (sector-local pos @39, scale @51, `u16 group` @55, packed angles) | `CVegetation::Physicalize` 0x30103DC0. Static whenever the group model has physics (`e_on_demand_physics`). 85% of instances are physical. **Rust: loaded by `ai::collision::cells::read_vegetation` (+ `read_vegetation_groups` for `vegetation.xml`).** |
 | `world.xml` / `vegetation.xml` | 1 / 1 | 6.1 MB / 3.6 MB | zones, cells, sectors / 4,145 vegetation groups (`modelFileName`, …) | |
-| `cells/X_Y/client/visareas.dat`, `big_object.dat`, `entities.xml`, `leveldata.xml` | 1,225 each | 54 MB / 0.7 MB / 21 MB / 6 MB | indoor portals/areas; large objects; entity archetypes (areas, triggers, **static gimmicks** with flag 0x100000); level data | entity system (areas → ZWEnterArea; static gimmicks → ZWRequestSpawnStaticGimmick). Rust: not read. |
+| `cells/X_Y/client/visareas.dat`, `big_object.dat`, `entities.xml`, `leveldata.xml` | 1,225 each | 54 MB / 0.7 MB / 21 MB / 6 MB | indoor portals/areas; large objects; entity archetypes (areas, triggers, **static gimmicks** with flag 0x100000); level data | entity system (areas → ZWEnterArea; static gimmicks → ZWRequestSpawnStaticGimmick). Rust: `read_visareas` materializes the `visareas.dat` brushes + voxels; `big_object.dat`, `entities.xml` and `leveldata.xml` are not read (server areas/gimmicks are DB- and world-template-driven). |
 | `paths/X_Y/{net,areas,verts}missionN.bai` | 9,359 sectors × 3 (+7,184 hide) | | CryAI navmesh per 256 m sector | cryaisystem (§2.5). **Rust: `ai::geodata` reads them.** |
 | `level_design/zone/N/zone_server/npc_spawners.g` | 115 (+28 ignore lists) | | zone-side NPC spawners (no geometry) | `NpcManager::LoadSpawners` 0x3934AD80 |
 | `level_design/zone/N/world_server/{quest_area,district}.xml` | 121 / 132 | | area/trigger shape entities | `ServerAreaManager::LoadAreas` 0x3932B530 → `IEntitySystem::LoadEntities` |
@@ -402,12 +402,22 @@ sweeps: blink, resurrect/teleport positions, mount/unmount, and building.
 Rust already loads: static brush, vegetation, `visareas.dat` (instance halls) and voxel (cave) colliders (`ai::collision`), heightmaps (`npcs::heightmap`), water bodies from `object.dat`
 (`ai::physics::{objects_file,water}`), and the `.bai` navmesh (`ai::geodata`).
 
-Missing:
-* **doodad/house colliders** from their models;
-* terrain surface types (`cover.ctc`, `surface.xml`);
-* `visareas.dat` areas / portals as volumes (their brushes and voxels are loaded; the visibility areas themselves are not used);
-* level entities: areas and static gimmicks from `entities.xml`;
-* terrain holes.
+Missing (reconciled 2026-12-26 against the code — FEATURE-GAP task 23; two of the five
+items below have since landed):
+* ~~doodad/house colliders~~ **landed**: `ai::collision` syncs `ZdModel*` colliders
+  (`doodad_colliders`, default on, `config.rs:66-68`);
+* terrain surface types — **half landed**: `surface.xml` is read for placement
+  (`npcs/terrain_surface.rs`; the `Housing.PlacementStrictSurface` refusal rules live in
+  `npcs/doodad/placement.rs:216-236`); `cover.ctc` + CGF material surface types are still
+  not loaded, so collision-hit surface ids are −1 (`collision/mod.rs:693-695`; the query
+  has no production caller) — RE-dependent (`D:\aa-re` notes, client `sub_394B6660`);
+* `visareas.dat` areas / portals as volumes — still unused; their brushes and voxels are
+  loaded. Visibility volumes are client-side portal culling; no server consumer found
+  (won't-read unless a parity gap shows);
+* level entities: areas and static gimmicks from `entities.xml` — still not read; server
+  areas and gimmicks are DB- and world-template-driven, no known 1.2 gap (won't-read
+  unless one shows);
+* ~~terrain holes~~ **landed**: `collision::terrain_is_hole` (`mod.rs:376-382`).
 
 The 1.2 client pak (the data the Rust server targets today) has the same per-cell file set,
 so the loaders apply to both. Record versions must be checked per client (e.g. `.bai` areas
@@ -475,6 +485,18 @@ listening on 1240):
 The guiding fact: in 10.x the zone owns all geometry, and the world only consumes events
 (fell, move-hack, collision, ray result, area enter/leave, unit movements). AAEmu has no
 zone, so each event must be produced in-process.
+
+**Status (2026-12-26 reconciliation, FEATURE-GAP task 23):** items 1–7 have landed —
+the collision service (`systems::ai::collision`: ground height, raycast, sweeps, water,
+terrain holes), the fall-damage zone cap (`collision/fall.rs`, `falldamagezonecap`
+default on), movement verification (`collision/move_verify.rs`, `movement_verify_enable`
+default off), skill geometry, ship collision damage (`ai::physics::contacts` +
+`cry.rs::collision_damage`), doodad/house colliders (`doodad_colliders` default on) +
+placement surface rules (`npcs/terrain_surface.rs` reads `surface.xml`), and `.bai`
+navigation with terrain heights (`ai::geodata`). Item 8 is half landed: physical
+explosions exist (`PhysicalExplosionEffect` / `unit_fx::physical_explosion`);
+wheeled-vehicle simulation stays deferred (lowest priority — the `WheelAngVel` wire
+mirror exists at `models/movement.rs:504-543`, no 1.2 gameplay consumer identified).
 
 1. **A world collision query service.** This is a new `systems::ai::collision` module, or an
    extension of `npcs::heightmap`.
