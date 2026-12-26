@@ -171,7 +171,8 @@ cargo test -p aaemu-physics                              # golden/DLL-oracle tes
 2. **Blocked:** the two >100 MB `playerbots-data/*.bin` files (§2) must be resolved first; then
    `git push --force origin main` (all hashes were rewritten) and watch `rust.yml` go green
    (fmt/clippy/test/coverage/`sc-ratchet` all addressed by `31daf8ce3`). Delete the backup bundle
-   afterwards.
+   afterwards. **Owner decision (2026-12-26): hold the push** — no filter/LFS resolution chosen
+   yet; do not push and do not re-raise unless the owner brings it up.
 3. Optional: move the tuned values from shipped `app/Configurations/*.json` into `Config.Local.json`
    and restore guard-test expectations.
 
@@ -307,13 +308,13 @@ hard-coded `SCUpdatePremiumPoint(1,1,1)`); premium.rs loads + applies `premium_g
 no send sites = the gate-off branch via fset bits (Kr12 test). Task 18 checked.
 **Phase 5 is complete.** Every in-scope P1/P2 backlog item is dispositioned (done,
 annotated-open tasks 9/11, or oracle-blocked); the P3 long tail (tasks 19-25) stays
-unassigned for a future phase. Runnable now: only the owner push decision
-(`git push --force origin main`, pending the two >100 MB `playerbots-data/*.bin`), then
-the CI watch + bundle cleanup. Oracle-blocked remainders: task 11 `buff_unit_modifiers`
-semantics, task 15 craft-error pairs (craft.rs:462/677/686), tasks 14/17, P1 5/6/7/8/10
-(task 6 is the RE enabler for all of them). Phase 2: 622-quest live sample, AoE-policy
-live verification, premium queue lanes + `SCUnitLootingState` trigger (both
-capture-pending), the deferred economy/achievements/`.expect()` list below.
+unassigned for a future phase. The owner push decision is **on hold** (2026-12-26 — no
+filter/LFS resolution chosen; do not push, do not re-raise unless the owner brings it up);
+afterwards: the CI watch + bundle cleanup. Oracle-blocked remainders: task 11
+`buff_unit_modifiers` semantics, task 15 craft-error pairs (craft.rs:462/677/686), tasks
+14/17, P1 5/6/7/8/10 (task 6 is the RE enabler for all of them). Phase 2: 622-quest live
+sample, AoE-policy live verification, premium queue lanes + `SCUnitLootingState` trigger
+(both capture-pending), the deferred economy/achievements/`.expect()` list below.
 
 ## 5. Constraints and gotchas
 
