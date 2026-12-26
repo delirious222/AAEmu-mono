@@ -19,14 +19,29 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
 
 ## P0 — wire what's already built
 
-- [ ] **1. Achievements: live producers + entry snapshot** (M)
+- [x] **1. Achievements: live producers + entry snapshot** (M) — landed (verified 2026-12-26):
+  the entry snapshot runs from `CSNotifyInGame` (`world/session.rs` →
+  `social::session::on_notify_in_game_achievements` → `achievement_hooks::initial_snapshot`);
+  producers for the wired kinds are live through the `systems::report_achievement(s)` facade
+  (per-kind list: the STATUS table in `rust/docs/achievement-hook-audit.txt`);
+  `SCAchievementResetedPacket` (0x1ff) is deliberately never sent (documented with a byte-exact
+  test in `systems/social/packets/misc.rs` + ratchet baseline entry). Deliberately open: k18
+  partial, siege honor of k19, audit questions Q3/Q4/Q6–Q10 (do not fabricate). 88 achievement
+  lib tests green.
   Call `achievement_hooks::initial_snapshot` on character select; add record producers for
   the ~55 `char_records` kinds per `rust/docs/achievement-hook-audit.txt`
   (`achievement_manager::back_credit_values` already covers state-like kinds); send
   `SCAchievements/Changed/Completed/ItemSent`; implement or deliberately drop
   `SCAchievementResetedPacket` (0x1ff, only unsent family member). Done when: panel lists
   active achievements, a kill/level/quest event progresses one live, reward item arrives.
-- [ ] **2. Ranking: request path + persistence** (M)
+- [x] **2. Ranking: request path + persistence** (M) — landed (verified 2026-12-26):
+  `CSRankCharacterPacket`/`CSRankSnapshotPacket` are answered by
+  `systems/social/ranking_manager.rs` (personal rows + board standings); persistence decided and
+  implemented (`character_rank_scores`, `rank_period_payouts`; base +
+  `SQL/updates/2026-10-15_aaemu_game_ranking.sql`); arena (`instances/instant_game.rs`) and
+  fishing (`economy/fishing.rs`) record at their events; `SCRankRewardMailPacket` /
+  `SCRankAlarmPacket` send on period close / alarm crossings. Deviations: PORTING.md
+  "Ranking boards". 52 ranking lib tests green.
   Replace log-only `CSRankCharacterPacket` (`systems/services/character_packets.rs:255`)
   with a handler that sends `ranking_runtime::build_personal_rows`/`build_snapshot`;
   decide score persistence (today in-memory/test-only — needs `SQL/updates/…` + base patch
@@ -34,7 +49,12 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
   `SCRankRewardMailPacket`/`SCRankAlarmPacket`. Client strings to mine first:
   `RequestRankSnapshots`, `MAX_RANK_SNAPSHOT`, `GetRankInfo` in proj-aa12u.
   Done when: board opens with standings, own row shows, reward mail after a period closes.
-- [ ] **3. Schedule items: send + claim** (S)
+- [x] **3. Schedule items: send + claim** (S) — landed (verified 2026-12-26):
+  `SCScheduleItemUpdatePacket` (0x1eb) sends on world entry and on the 60 s accrual tick
+  (`systems/npcs/schedule_item_session.rs`, wired in `world/session.rs`); the claim is
+  `CSTakeScheduleItemPacket` (0x13b) → exactly-once through `ScheduleItemManager` (persistence
+  `account_schedule_items`), answered with `SCScheduleItemSentPacket` (0x151). Deviations:
+  PORTING.md systems::npcs schedule-items entry (2026-10-15). 98 schedule lib tests green.
   Send `SCScheduleItemUpdatePacket` (0x1eb) built from `build_update_rows` on login and on
   window changes; wire the claim path (`TakeScheduleItem` — find its CS packet/handler in
   proj-aa12u) through `ScheduleItemManager` (persistence to `account_schedule_items`

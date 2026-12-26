@@ -64,6 +64,11 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   explicitly superseded by `rust/CLIENT-DB-GAP-AUDIT.md`) and `Docs/wiki/Tutorial.md` (orphan stub,
   linked from nothing); references in `.gitignore`, `REVERSING.md` and `FEATURE-GAP-TASKS.md`
   updated accordingly.
+- **Phase 1 verified (2026-12-26):** FEATURE-GAP tasks 1–3 (achievements, ranking, schedule
+  items) were already implemented in the tree — the backlog checkboxes were stale. Confirmed by
+  code walk + suites (88 / 52 / 98 lib tests green for the three areas; full `aaemu-game` lib
+  4895 passed / 0 failed / 348 ignored); deviations already recorded in `PORTING.md`. Checked off
+  in `FEATURE-GAP-TASKS.md` with evidence pointers; open items listed under §4 Phase 1.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -93,15 +98,16 @@ cargo test -p aaemu-physics                              # golden/DLL-oracle tes
 3. Optional: move the tuned values from shipped `app/Configurations/*.json` into `Config.Local.json`
    and restore guard-test expectations.
 
-### Phase 1 — Server feature P0s (from `FEATURE-GAP-TASKS.md`; all "block new content")
-1. **Achievements** (task 1): replace the 10 stub producers with real event-driven data
-   (kills/collections/exploration counters). Biggest player-visible gap.
-2. **Ranking requests** (task 2): wire the 39 silent `sc_*` ranking request handlers to real
-   computation + response packets.
-3. **Schedule system** (task 3): implement the 7 stub `sc_schedule` handlers + the daily/weekly
-   reset job that content hangs off.
-   (Task 4, the packet-coverage ratchet, already landed.)
-   Each task's "done" = handlers send real data and the ratchet covers them.
+### Phase 1 — Server feature P0s (from `FEATURE-GAP-TASKS.md`) — ✅ landed, verified 2026-12-26
+Tasks 1–3 (achievements, ranking, schedule items) were **already implemented** in the tree —
+the backlog checkboxes were stale (the descriptions predate the landing commits). Verified by
+code walk + suites: 88 / 52 / 98 lib tests green for the three areas (full `aaemu-game` lib
+4895 passed / 0 failed / 348 ignored); deviations already recorded in `PORTING.md`
+("Ranking boards", the systems::npcs schedule-items entry, the achievement rows). Checkboxes
+updated in `FEATURE-GAP-TASKS.md` with pointers. Still open: live-stack verification of the
+three "done when" oracles (fold into the Phase 2 live session), the achievement audit's
+unresolved questions Q3/Q4/Q6–Q10 (`rust/docs/achievement-hook-audit.txt` — do not fabricate),
+k18 partial and siege-honor k19 (deliberate).
 
 ### Phase 2 — Bot live verification (owed per audit §10 / Step 6)
 1. Restart the bot farm; confirm the 10-minute `BotMetrics` log, the `[central] enabled = true`
