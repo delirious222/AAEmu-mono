@@ -254,16 +254,54 @@ standard gates (byte-exact packet tests, flow tests, `cargo xtask ci`, live-clie
 - [x] **19. Verify-before-building set** (S each) — dispositioned 2026-12-26 (verified;
   no code change): moulds confirmed data-empty (`moulds`/`mould_packs`/`mould_pack_items`
   exist with 0 rows in compact.sqlite3; no authored content elsewhere) → won't-fix
-  (`SCMouldList/Asked` 0x1ee/0x1ef stay typed-only); demo mode confirmed data-empty (all
-  seven `demo*` tables 0 rows) → won't-fix (`SCShowDemoModeUi` 0x1b8 typed-only);
+  (`SCMouldList/Asked` 0x1ee/0x1ef stay opcode-constant-only, no packet type); demo mode
+  confirmed data-empty (all seven `demo*` tables 0 rows) → won't-fix (`SCShowDemoModeUi`
+  0x1b8 opcode-constant-only);
   `SCGmDump*` 0x19a–0x19e / `SCDumpCombatStat` 0x08a / `SCDumpCombatInfo` 0x1ad /
   `SCAiDebug` 0x1c3 classified won't-fix (GM/debug diagnostics, no player-facing parity);
   indun premise stale — channel-select + client-driven flows implemented and flow-tested
   (`CSSelectSysInstanceChannelPacket` 0x13d → `SCLoadInstance` + the SC 0x207 channel
   dialog, queued-while-loading included, `flow_tests.rs:1250+`; `indun_zones` 20 /
   `indun_rooms` 13 / `indun_actions` 104 / `indun_events` 70 rows loaded).
-- [ ] **20. Remaining packet triage** (M, can split): UCC/emblem family
-  (`SCEmblemUploaded/Downloaded`, `SCUcc*`, `SCDoodadUcc*`), gimmick joints
+- [x] **20. Remaining packet triage** (M, can split) — dispositioned 2026-12-26 (verified;
+  no code change; ratchet baseline unchanged at 67 typeless / 51 never-sent — verdicts only,
+  nothing implemented or dropped; the "108+73" in the text below was already stale). Sent and
+  closed (all these families had already landed): `SCCastingDelayed` (PORTING 405-434, RE
+  `FUN_397ca570`, `cast_delay_tests`; capture-pending WP-1 = other recipients),
+  `SCBuffUpdated` (buffs.rs), `SCCooldowns` (skill.rs:434; M15 client-verified, PORTING
+  7161), `SCSkillUpgraded` (skills/progress), portal family `SCPortalDeleted` 0x05e /
+  `SCUnitPortalUsed` 0x060 / `SCNaviTeleport` 0x15c / `SCCharacterPortals` 0x05b /
+  `SCPortalInfoSaved` 0x05d (all sent), bounty `SCUnitBountyMoney` (trial.rs:482; bounty CS
+  entries 0x11f/0x120 added, PORTING 7165), jury (verdict logic `calculate_jail_time` /
+  `finalize_verdict`, PORTING 881, tests cover all six verdicts, 3137; `SCInviteJury` /
+  `SCSummonJury` / `SCJuryBeSeated` sent), scheduled events `SCScheduledEventStarted/Ended`
+  0x1ec/0x1ed (schedule_events.rs:88/119, layouts PORTING 897/901). Verdicts already
+  recorded: `SCUnitMovements` = M19 doc-only unsent (PORTING 7176; writer mirrored
+  models/movement.rs:720, only caller a test :1145, no-per-entry-type-byte quirk PORTING
+  5732; production sends `SCOneUnitMovement`), `SCAbilityExpChanged` deliberately never sent
+  — the client handler adds the amount itself and `SCExpChanged(shouldAddAbilityExp)` would
+  double count (PORTING 4753-4755), `SCPlaytime` + `SCIdleKick` no-ops — the client kicks
+  itself from `SCInitialConfig.idleKickTime` (PORTING 5411-5418, WP-J; unit UNKNOWN, needs
+  one real-client run), `SCBotSuspectArrested`/`SCSuspectGoingBotTrial` owner won't-fix
+  2026-11-08, typed and unsent by design (PORTING 9017-9022; layout deviation M26 PORTING
+  7164), `SCKnockBackUnit` by design — characters are left to the client because "a server
+  packet doubles the displacement," NPCs are displaced server-side (movement.rs:347-348).
+  New won't-fix verdicts: `SCAboxTeleport` 0x1a2 — no trigger in scope (the only abox code
+  is the unused `ABOX_DESTROY` task-type constant, item_task.rs:17; no C# sender recorded),
+  `SCSearchList` 0x04f — no 1.2 trigger (`CSSearchListPacket` is the 0xfff debug sentinel,
+  "not registered in 1.2", log-only with no handler), the UCC/emblem game-side family
+  (`SCEmblemUploaded/Downloaded`, `SCUccCharacterNameLoaded/Checkec`, `SCDoodadUccData/
+  String` — 6 typeless) — the feature lives on the stream server (`stream/ucc.rs` = port of
+  `UccManager` + `UccIdManager`, upload `start_upload`/`upload_part`/`confirm_default_ucc`,
+  `stream/s2c.rs` TC* packets; `TCDownloadEmblem` is a C# stub never sent — mirrored as a
+  stub), gimmick joints `SCGimmickGrasped/ResetJoints` (2 typeless) — no server trigger in
+  the 1.2 lineage (the module sends `SCGimmickMovement` manager.rs:1032 +
+  `SCGimmickJointsBroken` world/mod.rs:603; grasp/reset-joints are client-physics
+  notifications; RE-revisitable via proj-aa12u). Remainder attribution: the 67 typeless
+  belong to task 7 (RE layout pass); the 51 never-sent are the verdicts above + tasks
+  5/12/15/16/17/18 ownership (RE / data-inert / capture-pending / mirror-decided /
+  gate-off) + the UI-notification packets (PORTING 886). Original task text: UCC/emblem
+  family (`SCEmblemUploaded/Downloaded`, `SCUcc*`, `SCDoodadUcc*`), gimmick joints
   (`SCGimmickResetJoints/Grasped`), movement/combat (`SCUnitMovements` — writer exists,
   test-only; `SCCastingDelayed`, `SCBuffUpdated`, `SCKnockBackUnit`), portals
   (`SCPortalDeleted/Used`, `SCNaviTeleport`, `SCAboxTeleport`), jury verdict count +

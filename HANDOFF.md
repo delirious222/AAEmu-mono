@@ -161,6 +161,17 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   in migration history, `cash_shop_item` dead but inert — migrations left immutable,
   headers current, login limits already config); adjacent stale `db_character.rs` comments
   flagged (`:331/:396/:665`). Details: §4 Phase 5.
+- **Task 20 closed (2026-12-26, remaining packet triage — no code change):** every named
+  family verified against the ratchet baseline (67 typeless / 51 never-sent, unchanged —
+  verdicts only): sent-and-closed (`SCCastingDelayed`, `SCBuffUpdated`, `SCCooldowns`,
+  `SCSkillUpgraded`, portals, bounty, jury, scheduled events 0x1ec/0x1ed), verdicts already
+  recorded (`SCUnitMovements` M19, `SCAbilityExpChanged` PORTING 4753, `SCPlaytime`/
+  `SCIdleKick` 5411, bot-trial owner won't-fix 9017, `SCKnockBackUnit` movement.rs:347),
+  and four new won't-fix verdicts (`SCAboxTeleport` — no trigger in scope; `SCSearchList` —
+  no 1.2 trigger, the CS packet is a 0xfff debug sentinel; the UCC/emblem game-side family —
+  the feature lives on the stream server; gimmick joints — client-physics notifications).
+  Remainder: typeless → task 7, never-sent → tasks 5/12/15/16/17/18 + recorded verdicts.
+  Details: FEATURE-GAP task 20.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -341,12 +352,16 @@ channel-select premise stale (implemented + flow-tested); chat/name verdicts rec
 `slash_functions`, `chat_spam_rules`(+details), `replace_chat*`); all six task-24 mirrored
 bugs re-decided (five already fixed with recorded deviations; double-visibility
 keep-mirrored, why added to the code note); task 25's named items all resolved with
-adjacent stale comments flagged. Tasks 19/22/24/25 checked.
+adjacent stale comments flagged. Tasks 19/22/24/25 checked. **Task 20 closed**
+(packet triage — every named family sent-and-closed, verdict-recorded, or won't-fix-
+documented; baseline unchanged, remainder attributed to task 7 + tasks 5/12/15/16/17/18).
 **Phase 5 is complete.** Every in-scope P1/P2 backlog item is dispositioned (done,
 annotated-open tasks 9/11, or oracle-blocked); of the P3 long tail, the S-batch
-(19/22/24/25) is dispositioned — tasks 20/21/23 stay for a future phase. The owner's push
+(19/22/24/25) and task 20 (packet triage) are dispositioned — tasks 21/23 stay for a
+future phase. The owner's push
 decision landed the same day (local-only strip + force push — §2 / §4 Phase 0) and CI is
-verified green (§2); the bundle cleanup remains. Oracle-blocked
+verified green (§2); the bundle cleanup is done (both bundles deleted 2026-12-26, §2).
+Oracle-blocked
 remainders: task 11
 `buff_unit_modifiers` semantics, task 15 craft-error pairs (craft.rs:462/677/686), tasks
 14/17, P1 5/6/7/8/10 (task 6 is the RE enabler for all of them). Phase 2: 622-quest live
