@@ -685,10 +685,14 @@ mod tests {
         // a full bag: selling is more urgent, grinding is riskier
         v = view();
         v.bag_full = true;
-        assert!(score_of(&v, GoalKind::Auction, 40, true, true)
-            > score_of(&stocked, GoalKind::Auction, 40, true, true));
-        assert!(score_of(&v, GoalKind::Grind, 40, true, true)
-            < score_of(&stocked, GoalKind::Grind, 40, true, true));
+        assert!(
+            score_of(&v, GoalKind::Auction, 40, true, true)
+                > score_of(&stocked, GoalKind::Auction, 40, true, true)
+        );
+        assert!(
+            score_of(&v, GoalKind::Grind, 40, true, true)
+                < score_of(&stocked, GoalKind::Grind, 40, true, true)
+        );
     }
 
     #[test]

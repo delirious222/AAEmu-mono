@@ -711,10 +711,8 @@ impl Brain {
         self.record_vitals(ctx);
         if ctx.now_ms.saturating_sub(self.track.metrics_log_ms) >= 600_000 {
             self.track.metrics_log_ms = ctx.now_ms;
-            ctx.log.say(format!(
-                "metrics: {}",
-                self.metrics.report(ctx.now_ms)
-            ));
+            ctx.log
+                .say(format!("metrics: {}", self.metrics.report(ctx.now_ms)));
         }
         let interval = ctx.cfg.llm.director_interval_secs;
         let goal = self.goal_name();
@@ -945,9 +943,11 @@ impl Brain {
         order: Option<PairOrder>,
         args: Option<Box<GoalArgs>>,
     ) {
-        self.metrics
-            .as_mut()
-            .record_start(ctx.now_ms, self.goal.is_some(), ctx.cfg.central.enabled);
+        self.metrics.as_mut().record_start(
+            ctx.now_ms,
+            self.goal.is_some(),
+            ctx.cfg.central.enabled,
+        );
         if args.is_some() && !self.guild_work_allowed(ctx, kind) {
             ctx.log.debug(format!(
                 "guild work: {} unavailable during personal time",
@@ -1014,11 +1014,9 @@ impl Brain {
             Some(FailReason::NoTarget | FailReason::NotImplemented) => {}
             Some(_) => self.outcomes.push(kind, false),
         }
-        self.metrics.as_mut().record_end(
-            ctx.now_ms,
-            why.is_none(),
-            kind == GoalKind::Quest,
-        );
+        self.metrics
+            .as_mut()
+            .record_end(ctx.now_ms, why.is_none(), kind == GoalKind::Quest);
         ctx.hub.journal.update(ctx.persona.id, |j| {
             j.metrics = self.metrics.as_ref().clone();
         });

@@ -348,9 +348,8 @@ impl Avoid {
 
     /// Forgets the remembered waypoint for `dest` (it ran out unused).
     fn forget_good(&mut self, dest: (f32, f32)) {
-        self.good.retain(|g| {
-            (g.dest.0 - dest.0).abs() > 2.0 || (g.dest.1 - dest.1).abs() > 2.0
-        });
+        self.good
+            .retain(|g| (g.dest.0 - dest.0).abs() > 2.0 || (g.dest.1 - dest.1).abs() > 2.0);
     }
 }
 
@@ -595,10 +594,25 @@ mod tests {
         let mut a = Avoid::default();
         // two monsters at the same point of the line, one on each side: the waypoint
         // on the far side of the first would walk straight into the second
-        let first = Danger { x: 50.0, y: 5.0, level: 30 };
-        let second = Danger { x: 50.0, y: -20.0, level: 30 };
+        let first = Danger {
+            x: 50.0,
+            y: 5.0,
+            level: 30,
+        };
+        let second = Danger {
+            x: 50.0,
+            y: -20.0,
+            level: 30,
+        };
         let via = a
-            .route_detour(1_000, (0.0, 0.0), (100.0, 0.0), &[first, second], 10, limits(15.0, 60.0))
+            .route_detour(
+                1_000,
+                (0.0, 0.0),
+                (100.0, 0.0),
+                &[first, second],
+                10,
+                limits(15.0, 60.0),
+            )
             .expect("a detour");
         assert!(dist(via, (first.x, first.y)) > 15.0, "{via:?}");
         assert!(dist(via, (second.x, second.y)) > 15.0, "{via:?}");
@@ -609,16 +623,38 @@ mod tests {
     fn a_danger_just_past_the_lookahead_still_gets_a_detour() {
         let mut a = Avoid::default();
         // 50 m past the lookahead of 60: inside the grace band, not walked into
-        let danger = Danger { x: 110.0, y: 0.0, level: 15 }; // past the level gap
+        let danger = Danger {
+            x: 110.0,
+            y: 0.0,
+            level: 15,
+        }; // past the level gap
         let via = a
-            .route_detour(1_000, (0.0, 0.0), (200.0, 0.0), &[danger], 10, limits(15.0, 60.0))
+            .route_detour(
+                1_000,
+                (0.0, 0.0),
+                (200.0, 0.0),
+                &[danger],
+                10,
+                limits(15.0, 60.0),
+            )
             .expect("a detour");
         assert!(dist(via, (danger.x, danger.y)) > 15.0, "{via:?}");
         // past the grace band: no detour
         let mut fresh = Avoid::default();
-        let far = Danger { x: 150.0, y: 0.0, level: 30 };
+        let far = Danger {
+            x: 150.0,
+            y: 0.0,
+            level: 30,
+        };
         assert_eq!(
-            fresh.route_detour(1_000, (0.0, 0.0), (200.0, 0.0), &[far], 10, limits(15.0, 60.0)),
+            fresh.route_detour(
+                1_000,
+                (0.0, 0.0),
+                (200.0, 0.0),
+                &[far],
+                10,
+                limits(15.0, 60.0)
+            ),
             None
         );
     }
@@ -627,10 +663,25 @@ mod tests {
     fn a_reached_detour_is_remembered_for_the_same_destination() {
         let mut a = Avoid::default();
         // first, two dangers force the +y side
-        let first = Danger { x: 50.0, y: 0.0, level: 30 };
-        let second = Danger { x: 50.0, y: -20.0, level: 30 };
+        let first = Danger {
+            x: 50.0,
+            y: 0.0,
+            level: 30,
+        };
+        let second = Danger {
+            x: 50.0,
+            y: -20.0,
+            level: 30,
+        };
         let via = a
-            .route_detour(1_000, (0.0, 0.0), (100.0, 0.0), &[first, second], 10, limits(15.0, 60.0))
+            .route_detour(
+                1_000,
+                (0.0, 0.0),
+                (100.0, 0.0),
+                &[first, second],
+                10,
+                limits(15.0, 60.0),
+            )
             .expect("a detour");
         assert!(via.1 > 0.0, "{via:?}");
         // reached: the way goes on, and the side is remembered
@@ -641,7 +692,14 @@ mod tests {
         // a fresh trip with only the first danger would guess the -y side (first
         // candidate); the remembered +y side wins
         let again = a
-            .route_detour(3_000, (0.0, 0.0), (100.0, 0.0), &[first], 10, limits(15.0, 60.0))
+            .route_detour(
+                3_000,
+                (0.0, 0.0),
+                (100.0, 0.0),
+                &[first],
+                10,
+                limits(15.0, 60.0),
+            )
             .expect("a detour");
         assert_eq!(again, via, "the side that worked is remembered");
     }

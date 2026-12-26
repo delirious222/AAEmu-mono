@@ -816,7 +816,11 @@ fn try_heal(e: &Entry, inp: &Inputs<'_>, st: &RotState) -> Result<Cast, Gate> {
         if p.dist < low || p.dist > reach {
             continue;
         }
-        let cand = (heal_priority(p.hp_pct, p.hp_drop_pct_per_sec, p.dist), p.obj, is_me);
+        let cand = (
+            heal_priority(p.hp_pct, p.hp_drop_pct_per_sec, p.dist),
+            p.obj,
+            is_me,
+        );
         if best.is_none_or(|b| cand.0 < b.0) {
             best = Some(cand);
         }
@@ -1001,10 +1005,7 @@ fn try_interrupt(
         if !e.action.casts() || e.skill == 0 {
             continue;
         }
-        let instant = inp
-            .book
-            .facts(e.skill)
-            .is_some_and(|f| f.cast_ms == 0);
+        let instant = inp.book.facts(e.skill).is_some_and(|f| f.cast_ms == 0);
         if instant && cond(&e.cond, inp, st, rng) && run_row(e, inp, st, rot, d) {
             return true;
         }
@@ -1330,7 +1331,6 @@ mod tests {
         });
         assert_eq!(decide_once(&r, &mut st, &f).cast.unwrap().skill, 2);
     }
-
 
     #[test]
     fn buffs_are_judged_by_events_once_observed_and_by_a_timer_before() {

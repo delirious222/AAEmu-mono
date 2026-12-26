@@ -134,7 +134,6 @@ impl BotMetrics {
     }
 }
 
-
 /// The outcome of an A/B comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -178,8 +177,8 @@ pub struct Comparison {
 pub fn compare(baseline: &BotMetrics, candidate: &BotMetrics, now_ms: u64) -> Comparison {
     let deaths_delta = candidate.deaths_per_hour(now_ms) - baseline.deaths_per_hour(now_ms);
     let quests_delta = candidate.quests_per_hour(now_ms) - baseline.quests_per_hour(now_ms);
-    let success_delta = candidate.goal_success_rate().unwrap_or(0.0)
-        - baseline.goal_success_rate().unwrap_or(0.0);
+    let success_delta =
+        candidate.goal_success_rate().unwrap_or(0.0) - baseline.goal_success_rate().unwrap_or(0.0);
     let verdict = if baseline.elapsed_hours(now_ms) < MIN_AB_HOURS
         || candidate.elapsed_hours(now_ms) < MIN_AB_HOURS
     {

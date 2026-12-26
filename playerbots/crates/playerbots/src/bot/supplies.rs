@@ -30,7 +30,9 @@ pub fn plan(money: i64, have: u32, price: u32, free_slots: Option<usize>) -> Opt
     }
     let missing = inventory::POTION_RESERVE - have;
     let affordable = money.max(0) as u64 / u64::from(price);
-    let qty = missing.min(MAX_ASK).min(u32::try_from(affordable).unwrap_or(u32::MAX));
+    let qty = missing
+        .min(MAX_ASK)
+        .min(u32::try_from(affordable).unwrap_or(u32::MAX));
     (qty > 0).then_some(qty)
 }
 
@@ -43,10 +45,7 @@ pub fn cheapest_health_potion<'a>(
 ) -> Option<(u32, u32)> {
     facts
         .filter(|(template, f)| {
-            f.tradable()
-                && f.price > 0
-                && f.level <= max_level
-                && recovery(*template).health
+            f.tradable() && f.price > 0 && f.level <= max_level && recovery(*template).health
         })
         .min_by_key(|(_, f)| f.price)
         .map(|(template, f)| (template, f.price))
@@ -118,11 +117,11 @@ mod tests {
     #[test]
     fn cheapest_health_potion_picks_the_cheapest_sellable_health_potion() {
         let table = [
-            (10u32, facts(50, 1, true)),   // health, cheap
-            (11, facts(30, 1, true)),      // mana only
-            (12, facts(40, 99, true)),     // too high level
-            (13, facts(20, 1, false)),     // not sellable
-            (14, facts(60, 1, true)),      // health, dearer
+            (10u32, facts(50, 1, true)), // health, cheap
+            (11, facts(30, 1, true)),    // mana only
+            (12, facts(40, 99, true)),   // too high level
+            (13, facts(20, 1, false)),   // not sellable
+            (14, facts(60, 1, true)),    // health, dearer
         ];
         let rec = |id: u32| ItemRecovery {
             health: matches!(id, 10 | 14),

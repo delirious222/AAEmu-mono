@@ -72,7 +72,8 @@ impl RouteRecord {
 
     /// Whether the record is still worth keeping at `now_ms`.
     fn alive(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.last_failed_ms) < MEMORY_MS || self.last_ok_ms > self.last_failed_ms
+        now_ms.saturating_sub(self.last_failed_ms) < MEMORY_MS
+            || self.last_ok_ms > self.last_failed_ms
     }
 
     /// Failures with no success since, within the memory window.
@@ -170,7 +171,6 @@ impl RouteMemory {
         push_spot(&mut r.stuck_spots, at);
         r.last_seen_ms = now_ms;
     }
-
 
     /// Whether `from` → `goal` failed [`BLOCK_FAILURES`] times with no success since.
     pub fn blocked(&self, from: [f32; 2], goal: [f32; 2], now_ms: u64) -> bool {
@@ -272,5 +272,3 @@ mod tests {
         assert_eq!(m.failure_count([0.0, 0.0], [500.0, 0.0], 1_000), 0);
     }
 }
-
-

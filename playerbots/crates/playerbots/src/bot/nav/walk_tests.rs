@@ -690,7 +690,11 @@ fn a_second_trip_remembers_where_the_first_got_stuck() {
     rig.tick(1000);
     let mut first = Vec::new();
     rig.motion.route_points(&mut first, 32);
-    assert_eq!(first.len(), 2, "a straight line in an open field: {first:?}");
+    assert_eq!(
+        first.len(),
+        2,
+        "a straight line in an open field: {first:?}"
+    );
     let mut seconds = 0;
     let st = loop {
         let st = rig.tick(1000);

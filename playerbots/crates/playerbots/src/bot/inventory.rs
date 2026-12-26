@@ -140,7 +140,6 @@ pub fn summary_of(ctx: &Ctx<'_>) -> Summary {
     )
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

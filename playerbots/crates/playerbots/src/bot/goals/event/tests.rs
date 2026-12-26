@@ -12,7 +12,6 @@ fn score_of_scales_with_health() {
     assert!(score_of(SCORE, 70) > score_of(SCORE, 40));
 }
 
-
 fn id() -> EventId {
     EventId {
         def: 3,

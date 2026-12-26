@@ -390,9 +390,8 @@ impl NavState {
         }
         // a route that failed twice before is planned around its bad spots and gets
         // only one stuck replan: it does not get the same route a third time
-        let blocked = counted
-            && self.link.enabled
-            && self.memory.blocked([pos[0], pos[1]], goal, now_ms);
+        let blocked =
+            counted && self.link.enabled && self.memory.blocked([pos[0], pos[1]], goal, now_ms);
         self.trip = Some(Trip {
             start: [pos[0], pos[1]],
             goal,
@@ -467,11 +466,14 @@ impl NavState {
             .trip
             .as_ref()
             .is_some_and(|t| d2(pos, t.goal) - t.radius <= STOP_NEAR_M);
-        self.end(if near {
-            TripEnd::Arrived
-        } else {
-            TripEnd::Cancelled
-        }, now_ms);
+        self.end(
+            if near {
+                TripEnd::Arrived
+            } else {
+                TripEnd::Cancelled
+            },
+            now_ms,
+        );
     }
 
     /// Whether a trip is under way.
@@ -697,7 +699,15 @@ impl NavState {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         t.route = None;
         t.chain = Chain::None;
-        match self.request(mesh, pos, t.goal, t.goal_z, penalties, t.stuck_replans, false) {
+        match self.request(
+            mesh,
+            pos,
+            t.goal,
+            t.goal_z,
+            penalties,
+            t.stuck_replans,
+            false,
+        ) {
             Req::Done(r, final_leg) => {
                 self.apply(t, r, final_leg, now_ms);
                 t.phase != Phase::Legacy
@@ -844,7 +854,8 @@ impl NavState {
             return false;
         };
         if self.link.enabled && t.counted {
-            self.memory.note_stuck(now_ms, t.start, t.goal, [pos[0], pos[1]]);
+            self.memory
+                .note_stuck(now_ms, t.start, t.goal, [pos[0], pos[1]]);
         }
         t.last_stuck_at = Some([pos[0], pos[1]]);
         let handled = match t.phase {
@@ -853,7 +864,8 @@ impl NavState {
             {
                 // the way ahead is what blocked the bot: make the nodes there expensive
                 let (hx, hy) = t.heading;
-                let mut penalties = self.memory_penalties(self.mesh().as_ref().unwrap(), &t, pos, now_ms);
+                let mut penalties =
+                    self.memory_penalties(self.mesh().as_ref().unwrap(), &t, pos, now_ms);
                 for ahead in [0.0f32, 2.0, 4.0, 6.0] {
                     let spot = Vec3::new(pos[0] + hx * ahead, pos[1] + hy * ahead, pos[2]);
                     push_penalties(self.mesh().as_ref().unwrap(), &mut penalties, spot);
@@ -864,8 +876,13 @@ impl NavState {
                 // one last search before the side steps: the straight line may be the
                 // only plan the trip had, and a fresh search from here may find a way
                 t.legacy_replan = true;
-                let mut penalties = self.memory_penalties(self.mesh().as_ref().unwrap(), &t, pos, now_ms);
-                push_penalties(self.mesh().as_ref().unwrap(), &mut penalties, Vec3::new(pos[0], pos[1], pos[2]));
+                let mut penalties =
+                    self.memory_penalties(self.mesh().as_ref().unwrap(), &t, pos, now_ms);
+                push_penalties(
+                    self.mesh().as_ref().unwrap(),
+                    &mut penalties,
+                    Vec3::new(pos[0], pos[1], pos[2]),
+                );
                 self.replan_from(&mut t, pos, now_ms, penalties)
             }
             _ => {
@@ -1030,7 +1047,11 @@ impl NavState {
 
 /// Makes the node at `spot` and its neighbours expensive: the spot a bot got stuck on,
 /// the way ahead of it, or a stuck spot remembered from a previous trip.
-fn push_penalties(mesh: &Arc<NavMesh>, penalties: &mut Vec<(aa_world::nav::NodeRef, f32)>, spot: Vec3) {
+fn push_penalties(
+    mesh: &Arc<NavMesh>,
+    penalties: &mut Vec<(aa_world::nav::NodeRef, f32)>,
+    spot: Vec3,
+) {
     if let Some(node) = mesh.locate(spot, 3.0) {
         penalties.push((node, STUCK_PENALTY_M));
         penalties.extend(
@@ -1045,7 +1066,11 @@ fn push_penalties(mesh: &Arc<NavMesh>, penalties: &mut Vec<(aa_world::nav::NodeR
 /// ring of nodes around it, so the first plan of a repeat trip bends around the spot
 /// instead of through it. A single node's penalty is straightened away by the funnel
 /// in open terrain; the ring is not.
-fn push_memory_penalties(mesh: &Arc<NavMesh>, penalties: &mut Vec<(aa_world::nav::NodeRef, f32)>, spot: Vec3) {
+fn push_memory_penalties(
+    mesh: &Arc<NavMesh>,
+    penalties: &mut Vec<(aa_world::nav::NodeRef, f32)>,
+    spot: Vec3,
+) {
     push_penalties(mesh, penalties, spot);
     for r in [3.0f32, 5.0] {
         for k in 0..8 {

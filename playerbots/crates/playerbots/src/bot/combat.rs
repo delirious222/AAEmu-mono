@@ -1403,8 +1403,8 @@ impl Combat {
             ctx.motion.face(upos[0], upos[1]);
             return CombatStatus::Fighting;
         }
-        let want_retreat = decision.retreat
-            || should_kite(persona.archetype.range, dist, preferred);
+        let want_retreat =
+            decision.retreat || should_kite(persona.archetype.range, dist, preferred);
         if want_retreat
             && !casting
             && now >= ctx.combat.next_kite_ms

@@ -284,7 +284,6 @@ fn target(ctx: &Ctx<'_>, order: Order) -> Option<u32> {
                                 .iter()
                                 .any(|candidate| candidate.eq_ignore_ascii_case(name))
                     })
-
             };
             allowed
                 && unit.name.as_deref().is_some_and(|name| {
