@@ -25,3 +25,9 @@ __pycache__/
 Ministral-3.Q4_K_S.gguf
 # Coverage reports from `cargo llvm-cov` (rust/lcov.info in the coverage CI job)
 lcov.info
+# Baked main-world data over GitHub's 100 MB blob limit — local-only (re-bakeable via
+# `playerbots bake`, see playerbots/docs/DATA-FORMATS.md); stripped from history 2026-12-26.
+playerbots-data/nav_main_world.bin
+playerbots-data/heights_main_world.bin
+# Accidental nested bake duplicate (wrong-cwd `bake --out` run); stripped from history 2026-12-26.
+playerbots-data/playerbots-data/

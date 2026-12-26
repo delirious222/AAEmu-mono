@@ -26,9 +26,10 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   this machine; also configured: `bots`, `stsiakal` — do not push to those without asking).
   Note: `AGENTS.md` §"Git remotes" describes an *upstream* setup (`aaemu12`, lane worktrees at
   `D:/aaemu-wt`) that does not exist on this machine; trust `git remote -v`.
-  **⚠️ 2026-12-26: history was rewritten** (`git filter-repo`), so *every* commit hash changed —
-  old hashes quoted in notes (e.g. `173fde416` → `31daf8ce3`, `9017e96f9` → `c54705537`) no longer
-  resolve. `git status` shows a huge SHA-level ahead/behind (4754/4739) because origin still holds
+  **⚠️ 2026-12-26: history was rewritten twice** (`git filter-repo`: first the gguf, then the
+  >100 MB `playerbots-data` strip below), so *every* commit hash changed — old hashes quoted in
+  notes (e.g. `173fde416` → `31daf8ce3`, `9017e96f9` → `c54705537`, `9264b7531` → `36052de51`)
+  no longer resolve. `git status` shows a huge SHA-level ahead/behind because origin still holds
   the pre-rewrite graph; content is identical. Pushing therefore requires
   `git push --force origin main`. filter-repo also removed the `origin` remote and all remote refs
   as a safety measure; `origin` was re-added and the upstream restored (`bots`/`stsiakal` refs
@@ -49,14 +50,22 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   byte-identical (2,053,250,432 bytes) from the pre-rewrite bundle
   `C:\Users\Marvin\AAEmu-mono-pre-filter-repo-20261226.bundle` (2.1 GiB — delete once the force
   push is verified). The file is gitignored (`.gitignore:25`).
-- **⚠️ Push still blocked — owner decision pending:** the same unpushed commit also introduced
-  `playerbots-data/nav_main_world.bin` (217 MB) and `playerbots-data/heights_main_world.bin`
-  (166 MB), plus an accidental nested duplicate dir `playerbots-data/playerbots-data/` (a full
-  copy of the baked data — likely a `bake --out` run from the wrong cwd; candidates for cleanup).
-  They never reached GitHub and exceed its 100 MB blob limit, so the force push will be rejected
-  until they are handled. Both are re-bakeable artifacts (`playerbots bake`,
-  `playerbots/docs/DATA-FORMATS.md`). Options: strip the paths + gitignore (keep on disk) or move
-  to Git LFS. Owner chose "leave as-is" on 2026-12-26 — revisit before pushing.
+- **✅ Second rewrite done (2026-12-26): `playerbots-data` >100 MB strip — owner chose
+  local-only.** `git filter-repo --invert-paths` dropped `playerbots-data/nav_main_world.bin`
+  (217 MB), `playerbots-data/heights_main_world.bin` (166 MB) and the accidental nested
+  duplicate dir `playerbots-data/playerbots-data/` (26 files, zero unique — every file had a
+  top-level twin; likely a wrong-cwd `bake --out` run) from all refs. Both .bin files were
+  restored to disk byte-identical (227,739,392 / 174,325,824) and are now gitignored —
+  local-only, re-bakeable (`playerbots bake`, `playerbots/docs/DATA-FORMATS.md`). Verified:
+  4774 commits intact, no blob >100 MB anywhere in the repo (reachable + all-objects scans),
+  `.git` 240 → 102 MB; safety bundle `C:\Users\Marvin\AAEmu-mono-pre-bin-strip-20261226.bundle`
+  (238 MB) kept until the push is verified. HEAD is `36052de51` (ex-`9264b7531`).
+- **✅ Push executed (2026-12-26):** the owner reversed the earlier "leave as-is" choice the
+  same day — strip the paths, keep the files local-only, force push. `git push --force origin
+  main` ran after the strip (the two .bin files never reached GitHub and exceed its 100 MB blob
+  limit); the nested duplicate dir was cleaned up in the same pass. Then watch `rust.yml` go
+  green and delete both bundles (2.1 GiB pre-filter-repo + 238 MB pre-bin-strip) once CI is
+  verified.
 - **Config hygiene:** tuning was committed into shipped `app/Configurations/*.json` twice, each time
   breaking guard tests that were then realigned. Machine-specific values belong in gitignored
   `Config.Local.json` (see `Docs/wiki/Documentation-Maintenance.md`) — prefer that for future tuning.
@@ -168,11 +177,11 @@ cargo test -p aaemu-physics                              # golden/DLL-oracle tes
 ### Phase 0 — Unblock the push (partially done 2026-12-26)
 1. ~~Rewrite history to drop `Ministral-3.Q4_K_S.gguf`~~ ✅ done — see §2 (pre-rewrite bundle kept
    at `C:\Users\Marvin\AAEmu-mono-pre-filter-repo-20261226.bundle`).
-2. **Blocked:** the two >100 MB `playerbots-data/*.bin` files (§2) must be resolved first; then
-   `git push --force origin main` (all hashes were rewritten) and watch `rust.yml` go green
-   (fmt/clippy/test/coverage/`sc-ratchet` all addressed by `31daf8ce3`). Delete the backup bundle
-   afterwards. **Owner decision (2026-12-26): hold the push** — no filter/LFS resolution chosen
-   yet; do not push and do not re-raise unless the owner brings it up.
+2. ~~Blocked~~ **Resolved 2026-12-26:** the owner chose local-only — the second filter-repo pass
+   stripped the two >100 MB `playerbots-data/*.bin` files + the nested duplicate dir (§2); both
+   .bin files are back on disk (byte-identical) and gitignored. `git push --force origin main`
+   executed (all hashes were rewritten); watch `rust.yml` go green (fmt/clippy/test/coverage/
+   `sc-ratchet` all addressed by ex-`31daf8ce3`). Delete both backup bundles once CI is verified.
 3. Optional: move the tuned values from shipped `app/Configurations/*.json` into `Config.Local.json`
    and restore guard-test expectations.
 
@@ -308,9 +317,9 @@ hard-coded `SCUpdatePremiumPoint(1,1,1)`); premium.rs loads + applies `premium_g
 no send sites = the gate-off branch via fset bits (Kr12 test). Task 18 checked.
 **Phase 5 is complete.** Every in-scope P1/P2 backlog item is dispositioned (done,
 annotated-open tasks 9/11, or oracle-blocked); the P3 long tail (tasks 19-25) stays
-unassigned for a future phase. The owner push decision is **on hold** (2026-12-26 — no
-filter/LFS resolution chosen; do not push, do not re-raise unless the owner brings it up);
-afterwards: the CI watch + bundle cleanup. Oracle-blocked remainders: task 11
+unassigned for a future phase. The owner's push decision landed the same day (local-only strip
++ force push — §2 / §4 Phase 0); the CI watch + bundle cleanup remain. Oracle-blocked
+remainders: task 11
 `buff_unit_modifiers` semantics, task 15 craft-error pairs (craft.rs:462/677/686), tasks
 14/17, P1 5/6/7/8/10 (task 6 is the RE enabler for all of them). Phase 2: 622-quest live
 sample, AoE-policy live verification, premium queue lanes + `SCUnitLootingState` trigger
