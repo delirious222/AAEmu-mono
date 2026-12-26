@@ -23,3 +23,5 @@ publish/
 
 __pycache__/
 Ministral-3.Q4_K_S.gguf
+# Coverage reports from `cargo llvm-cov` (rust/lcov.info in the coverage CI job)
+lcov.info

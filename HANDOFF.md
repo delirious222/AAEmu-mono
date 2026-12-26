@@ -69,6 +69,13 @@ Per-crate docs: `rust/crates/aaemu-game/{README,PORTING,CONTRIBUTING-PORT}.md`,
   code walk + suites (88 / 52 / 98 lib tests green for the three areas; full `aaemu-game` lib
   4895 passed / 0 failed / 348 ignored); deviations already recorded in `PORTING.md`. Checked off
   in `FEATURE-GAP-TASKS.md` with evidence pointers; open items listed under §4 Phase 1.
+- **Phase 3 (CI upgrades) landed (2026-12-26):** toolchain pinned via `rust-toolchain.toml` at the
+  repo root (channel `1.100.1` + rustfmt/clippy — the exact versions verified locally; fmt/clippy/
+  test jobs print their versions); coverage ratchet added to the `coverage` CI job
+  (`rust/tools/coverage_ratchet/`, baseline **79.12%** = 269 199/340 244 lines, measured locally
+  on windows-msvc — if the first ubuntu CI run measures lower, refresh the baseline from the
+  number the failure message prints). The Windows matrix in clippy/test **already existed** (the
+  old "ubuntu-only" note was stale). `cargo deny` deferred.
 
 ## 3. Verify before you commit (run from `rust/`)
 
@@ -79,11 +86,19 @@ cargo test --workspace --locked                          # expect 6060 pass / 0 
 cargo test -p aaemu-physics                              # golden/DLL-oracle tests: bit-exactness
 ```
 
-- Toolchain: stable (CI and local must agree — CI runs on `ubuntu-latest` with stable rustfmt/clippy;
-  formatting drift between rustfmt versions caused the Dec 13 red).
+- Toolchain: pinned by `rust-toolchain.toml` (repo root; channel `1.100.1` + rustfmt/clippy).
+  rustup switches every cargo/rustup command inside the repo to it, locally and on CI alike —
+  formatting drift between rustfmt versions caused the Dec 13 red. The CI jobs print their
+  versions ("Toolchain versions" steps) so a silent fallback is visible. Bump the pin
+  deliberately (verify fmt/clippy/test first). Coverage runs need
+  `rustup component add llvm-tools-preview` (the rust.yml coverage job does this for the
+  pinned toolchain).
 - Packet coverage ratchet: `rust/tools/opcode_coverage/sc_usage.py` feeds the `sc-ratchet` CI job;
-  every new `sc_*` send site must be registered there (needs Python — not installed on this machine
-  as of 2026-12-26).
+  every new `sc_*` send site must be registered there (Python 3.15.3 is on PATH on this machine —
+  verified 2026-12-26).
+- Coverage ratchet: `rust/tools/coverage_ratchet/coverage_ratchet.py` feeds the `coverage` CI job
+  (lcov LF/LH totals vs `coverage_baseline.json`, may only grow; refresh deliberately with
+  `--update-baseline --measured-on ...`; logic tests: `python -m unittest test_coverage_ratchet`).
 - Playerbots: `cargo test -p playerbots --lib` from `playerbots/` (1830 pass at P6).
 
 ## 4. Goals, in priority order
@@ -117,12 +132,21 @@ k18 partial and siege-honor k19 (deliberate).
 3. Adopt the audit §6 metric table as standing output (deaths/hr, quests/hr, goal switches/hr,
    score calibration).
 
-### Phase 3 — CI upgrades (small, high leverage)
-- Windows build job in `rust.yml` (currently ubuntu-only; dev happens on win32).
-- Pin the toolchain (`rust-toolchain.toml`) or add a CI step printing fmt/clippy versions, so
-  local/CI drift like Dec 13 cannot recur.
-- Coverage ratchet on the existing coverage job (same spirit as `sc-ratchet`).
-- Optional: `cargo deny` once the dependency count justifies it.
+### Phase 3 — CI upgrades — ✅ done 2026-12-26 (except the optional item)
+- Windows build job: **already existed** — clippy and test have run `ubuntu-latest +
+  windows-latest` for a while (the "currently ubuntu-only" note was stale).
+- Toolchain pin: `rust-toolchain.toml` (repo root) pins channel `1.100.1` + rustfmt/clippy;
+  rustup applies it to every cargo command in the repo (verified: `rustup show active-toolchain`
+  in `rust/` reports the override; `cargo fmt --all --check` clean under it). fmt/clippy/test
+  jobs print versions so a silent fallback to a runner default is visible. Coverage job adds
+  `llvm-tools-preview` to the *pinned* toolchain (components belong to that toolchain, not the
+  runner's stable).
+- Coverage ratchet: `rust/tools/coverage_ratchet/` — lcov LF/LH totals vs checked-in
+  `coverage_baseline.json` (**79.12%**, 269 199/340 244 lines, `main @ 4fc91426a`, local
+  windows-msvc, cargo-llvm-cov 0.9.4); wired into the `coverage` job with its 15 unit tests.
+  ⚠️ CI measures on ubuntu: cfg-gated platform code can shift the total; if the first run
+  reports a lower number, refresh the baseline from the failure message and commit it.
+- `cargo deny`: deferred — dependency count does not justify it yet.
 
 ### Phase 4 — Code health (targeted, never drive-by)
 - **Unwrap policy audit** in `aaemu-game`: ~3 145 non-test `.unwrap()`s; prioritize network-input

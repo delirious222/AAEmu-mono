@@ -26,6 +26,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      # The versions actually used are the ones rust-toolchain.toml pins (rustup switches to
+      # the pinned toolchain for every cargo command in the repo); printing them makes a
+      # silent fallback to a runner default visible in the logs.
+      - name: Toolchain versions (pinned by rust-toolchain.toml)
+        run: rustc -V && cargo -V && rustfmt -V
       - name: Check formatting
         run: cargo fmt --all --check
 
@@ -54,6 +59,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - name: Toolchain versions (pinned by rust-toolchain.toml)
+        run: rustc -V && cargo -V && cargo clippy -V
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -70,6 +77,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
+      - name: Toolchain versions (pinned by rust-toolchain.toml)
+        run: rustc -V && cargo -V
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
@@ -99,14 +108,22 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust
       - uses: taiki-e/install-action@cargo-llvm-cov
+      # rust-toolchain.toml pins the toolchain cargo builds with, so llvm-tools must belong to
+      # *that* toolchain (rustup resolves the file's toolchain for this command).
+      - name: llvm-tools for the pinned toolchain
+        run: rustup component add llvm-tools-preview
       - name: Coverage
         run: cargo llvm-cov --workspace --locked --lcov --output-path lcov.info
+      # Same spirit as the sc-ratchet job: the checked-in baseline may only grow.
+      - name: Coverage ratchet
+        run: python3 tools/coverage_ratchet/coverage_ratchet.py --check
+      - name: Ratchet logic tests
+        working-directory: rust/tools/coverage_ratchet
+        run: python3 -m unittest test_coverage_ratchet
       - name: Coveralls GitHub Action
         uses: coverallsapp/github-action@v2
         with:

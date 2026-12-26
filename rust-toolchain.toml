@@ -1,0 +1,13 @@
+# Pinned toolchain — CI and local MUST agree (the 2026-12-13 CI red was rustfmt drift between
+# two different "stable" releases). rustup uses this exact toolchain for every cargo/rustup
+# command run inside the repo — on CI runners and on dev machines alike — and installs the
+# components below with it. Bump deliberately: change `channel` here, then verify from `rust/`
+# that `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
+# and `cargo test --workspace --locked` are still clean before committing.
+# The CI jobs print their versions too (the "Toolchain versions" steps in rust.yml) so a silent
+# fallback to a runner default is visible in the logs. Coverage runs additionally need
+# `rustup component add llvm-tools-preview` (the rust.yml coverage job does this for the
+# pinned toolchain; it is deliberately not a default component here).
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

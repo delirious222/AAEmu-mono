@@ -1,0 +1,7 @@
+{
+  "lines_found": 340244,
+  "lines_hit": 269199,
+  "total_line_percent": 79.12,
+  "command": "cargo llvm-cov --workspace --locked --lcov --output-path lcov.info",
+  "measured_on": "main @ 4fc91426a, 2026-12-26, local x86_64-pc-windows-msvc"
+}
